@@ -4031,6 +4031,85 @@ function getTaiwanHolidayName(d) {
 }
 
 // ==========================================================================
+// 24 Solar Terms Lookup (24 節氣計算，適用 1900~2100 年)
+// ==========================================================================
+function getSolarTermName(d) {
+  const y = d.getFullYear();
+  const m = d.getMonth(); // 0-11
+  const day = d.getDate();
+  if (y < 1900 || y > 2100) return '';
+
+  const SOLAR_TERMS = [
+    '小寒', '大寒', '立春', '雨水', '驚蟄', '春分',
+    '清明', '穀雨', '立夏', '小滿', '芒種', '夏至',
+    '小暑', '大暑', '立秋', '處暑', '白露', '秋分',
+    '寒露', '霜降', '立冬', '小雪', '大雪', '冬至'
+  ];
+  const S_TERM_INFO = [
+    0, 21208, 42467, 63836, 85337, 107014,
+    128867, 150921, 173149, 195551, 218072, 240693,
+    263343, 285989, 308563, 331033, 353350, 375494,
+    397447, 419210, 440795, 462224, 483532, 504758
+  ];
+
+  const baseUtc = Date.UTC(1900, 0, 6, 2, 5);
+  const getTermDay = (idx) => {
+    const ms = 31556925974.7 * (y - 1900) + S_TERM_INFO[idx] * 60000 + baseUtc;
+    const dt = new Date(ms);
+    return { month: dt.getUTCMonth(), date: dt.getUTCDate() };
+  };
+
+  for (let offset = 0; offset < 2; offset++) {
+    const idx = m * 2 + offset;
+    const term = getTermDay(idx);
+    if (term.month === m && term.date === day) {
+      return SOLAR_TERMS[idx];
+    }
+  }
+  return '';
+}
+
+function getLunarAnnotation(d) {
+  try {
+    const fmt = new Intl.DateTimeFormat('en-u-ca-chinese', { month: 'numeric', day: 'numeric' });
+    const parts = fmt.formatToParts(d);
+    const mPart = parts.find(p => p.type === 'month');
+    const dPart = parts.find(p => p.type === 'day');
+    if (!mPart || !dPart) return '';
+    const lm = parseInt(mPart.value, 10);
+    const ld = parseInt(dPart.value, 10);
+    if (lm === 12) {
+      if (ld === 1) return '臘月';
+      if (ld === 2) return '初二';
+      if (ld === 8) return '臘八';
+      if (ld === 16) return '尾牙';
+      if (ld === 24) return '送神';
+    }
+    if (lm === 1 && ld === 15) return '元宵';
+    if (lm === 7 && ld === 7) return '七夕';
+    if (lm === 7 && ld === 15) return '中元';
+    if (lm === 9 && ld === 9) return '重陽';
+    return '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function getDateTopAnnotation(d) {
+  const holiday = getTaiwanHolidayName(d);
+  const solarTerm = getSolarTermName(d);
+  const lunar = getLunarAnnotation(d);
+  const items = [holiday, solarTerm, lunar].filter(Boolean);
+  const unique = [];
+  items.forEach(item => {
+    if (!unique.some(u => u.includes(item) || item.includes(u))) {
+      unique.push(item);
+    }
+  });
+  return unique.join('/');
+}
+
+// ==========================================================================
 // Fully Tailored Two-Tier EXCEL Exporter (如圖格式 + 國定假日鵝黃色 + 下方班別表)
 // ==========================================================================
 function doExportCustomExcel() {
@@ -4079,7 +4158,7 @@ function doExportCustomExcel() {
     return staffFormat === 'name-role' ? `${staff.name} (${staff.role})` : staff.name;
   }
 
-  const GOOSE_YELLOW = '#fef9c3';
+  const GOOSE_YELLOW = '#ffffcc';
   const isHolidayOrWeekend = (d) => {
     const dow = d.getDay();
     return dow === 0 || dow === 6 || !!getTaiwanHolidayName(d);
@@ -4103,35 +4182,38 @@ function doExportCustomExcel() {
   </xml>
   <![endif]-->
   <style>
-    body { font-family: "Microsoft JhengHei", "Noto Sans TC", Arial, sans-serif; }
-    table { border-collapse: collapse; }
-    th, td { border: 0.5pt solid #000000; text-align: center; vertical-align: middle; padding: 4px 5px; font-size: 11pt; }
+    body { font-family: "PMingLiu", "新細明體", "Calibri", serif; font-size: 12pt; }
+    table { border-collapse: collapse; table-layout: fixed; }
+    th, td { border: 0.5pt solid #000000; text-align: center; vertical-align: middle; padding: 1px 2px; font-family: "PMingLiu", "新細明體", "Calibri", serif; font-size: 12pt; width: 36pt; height: 19pt; overflow: hidden; }
     .no-border { border: none !important; }
-    .holiday-row-cell { border: none !important; font-size: 10pt; font-weight: bold; color: #000000; height: 22px; }
-    .header-date { font-weight: bold; background-color: #ffffff; color: #000000; }
-    .header-week { font-weight: bold; background-color: #ffffff; color: #000000; }
-    .staff-name-col { font-weight: bold; text-align: center; background-color: #ffffff; color: #000000; white-space: nowrap; }
-    .shift-cell { font-size: 11pt; font-weight: bold; }
-    .legend-code { font-weight: bold; background-color: #ffffff; color: #000000; }
-    .legend-time { font-size: 10pt; background-color: #ffffff; color: #000000; white-space: nowrap; }
+    .holiday-row-cell { border: none !important; font-family: "PMingLiu", "新細明體", "Calibri", serif; font-size: 12pt; font-weight: normal; color: #000000; height: 19pt; }
+    .header-date { font-weight: bold; background-color: #ffffff; color: #000000; mso-number-format: "\@"; }
+    .header-week { font-weight: normal; background-color: #ffffff; color: #000000; }
+    .staff-name-col { font-weight: normal; text-align: center; background-color: #ffffff; color: #000000; white-space: nowrap; overflow: visible; padding: 1px 3px; width: 42pt; }
+    .shift-cell { font-size: 12pt; font-weight: bold; }
+    .legend-code { font-weight: bold; background-color: #ffffff; color: #000000; height: 30pt; }
+    .legend-time { font-size: 12pt; font-weight: bold; background-color: #ffffff; color: #000000; white-space: normal; word-wrap: break-word; height: 30pt; }
   </style>
 </head>
 <body>
-<table>`;
+<table>
+<colgroup><col width="56" style="width:42pt;">${'<col width="48" style="width:36pt;">'.repeat(16)}</colgroup>`;
 
   const renderHalfMonth = (startDay, endDay, customTitle, colAHeaderDate, colAHeaderWeek) => {
-    const colCount = (endDay - startDay + 1) + 1;
+    const colCount = 17;
+    const padCount = Math.max(0, 16 - (endDay - startDay + 1));
 
-    // 1. 標題 / 國定假日列
+    // 1. 標題 / 國定假日、24 節氣與農曆節慶列
     if (customTitle) {
-      html += `<tr><th colspan="${colCount}" style="border:none;font-weight:bold;font-size:13pt;height:28px;">${escapeHtml(customTitle)}</th></tr>`;
+      html += `<tr><th colspan="${colCount}" style="border:none;font-weight:normal;font-size:12pt;height:16.5pt;">${escapeHtml(customTitle)}</th></tr>`;
     } else {
       html += `<tr><td class="holiday-row-cell"></td>`;
       for (let day = startDay; day <= endDay; day++) {
         const d = new Date(year, month, day);
-        const hName = getTaiwanHolidayName(d);
-        html += `<td class="holiday-row-cell">${escapeHtml(hName)}</td>`;
+        const topLabel = getDateTopAnnotation(d);
+        html += `<td class="holiday-row-cell">${escapeHtml(topLabel)}</td>`;
       }
+      for (let p = 0; p < padCount; p++) html += `<td class="holiday-row-cell"></td>`;
       html += `</tr>`;
     }
 
@@ -4141,6 +4223,7 @@ function doExportCustomExcel() {
       const d = new Date(year, month, day);
       html += `<th class="header-date">${getDayLabel(d)}</th>`;
     }
+    for (let p = 0; p < padCount; p++) html += `<th class="header-date"></th>`;
     html += `</tr>`;
 
     // 3. 星期列 (六、日與國定假日標記鵝黃色)
@@ -4150,6 +4233,7 @@ function doExportCustomExcel() {
       const bg = isHolidayOrWeekend(d) ? `background-color:${GOOSE_YELLOW};` : 'background-color:#ffffff;';
       html += `<th class="header-week" style="${bg}">${getWeekLabel(d)}</th>`;
     }
+    for (let p = 0; p < padCount; p++) html += `<th class="header-week"></th>`;
     html += `</tr>`;
 
     // 4. 員工排班資料列
@@ -4175,6 +4259,7 @@ function doExportCustomExcel() {
           html += `<td class="shift-cell" style="background-color:${holidayBg};color:#94a3b8;"></td>`;
         }
       }
+      for (let p = 0; p < padCount; p++) html += `<td class="shift-cell" style="background-color:#ffffff;"></td>`;
       html += `</tr>`;
     });
   };
@@ -4182,10 +4267,7 @@ function doExportCustomExcel() {
   // 上半月 (1 ~ 15 號)
   renderHalfMonth(1, 15, titleTopInput, headerA2, headerA3);
 
-  // 間隔列
-  html += `<tr><td colspan="16" class="no-border" style="height:18px;"></td></tr>`;
-
-  // 下半月 (16 ~ 月底)
+  // 下半月 (16 ~ 月底，緊接在上半月下方，僅隔 24 節氣／假日列)
   renderHalfMonth(16, daysInMonth, titleBottomInput, headerA13, headerA14);
 
   // 下方班別對照表 (2 列對照，如圖所示)
@@ -4200,18 +4282,19 @@ function doExportCustomExcel() {
         const sh = workShifts[colIdx * 2 + rowIdx];
         if (sh) {
           const codeLabel = langOpt === 'en' ? (sh.enCode || sh.code || sh.name) : `${sh.name}[${sh.code}]`;
-          const timeLabel = (sh.start && sh.end && sh.start !== '-') ? `${sh.start}~${sh.end}` : '';
+          const fmtTime = (t) => (t || '').replace(/^0(\d):/, '$1:');
+          const timeLabel = (sh.start && sh.end && sh.start !== '-') ? `${fmtTime(sh.start)}~${fmtTime(sh.end)}` : '';
           html += `<td class="legend-code" style="color:${sh.textColor || '#000000'};">${escapeHtml(codeLabel)}</td>`;
-          html += `<td class="legend-time">${escapeHtml(timeLabel)}</td>`;
+          html += `<td colspan="2" class="legend-time">${escapeHtml(timeLabel)}</td>`;
         } else {
-          html += `<td class="legend-code"></td><td class="legend-time"></td>`;
+          html += `<td class="legend-code"></td><td colspan="2" class="legend-time"></td>`;
         }
       }
       if (rowIdx === 0 && leaveShifts.length > 0) {
         const leaveHtml = leaveShifts.map(ls =>
           `<div style="color:${ls.textColor || '#ef4444'};font-weight:bold;">${escapeHtml(ls.name)}</div>`
         ).join('');
-        html += `<td colspan="2" rowspan="1" style="background-color:#ffffff;">${leaveHtml}</td>`;
+        html += `<td colspan="2" rowspan="1" style="background-color:#ffffff;font-weight:bold;">${leaveHtml}</td>`;
       }
       html += `</tr>`;
     }
@@ -4293,6 +4376,31 @@ async function parseXlsxFileToRows(file) {
     throw new Error(`不支援的壓縮方式 (${entry.method})`);
   };
 
+  // Parse styles.xml to extract cellXfs font colors
+  const xfFontColors = [];
+  const stylesXml = await readEntryText('xl/styles.xml');
+  if (stylesXml) {
+    const stDoc = new DOMParser().parseFromString(stylesXml, 'application/xml');
+    const fontColors = [];
+    const fontNodes = stDoc.querySelectorAll('fonts > font');
+    fontNodes.forEach(fn => {
+      const colEl = fn.querySelector('color');
+      let hex = '';
+      if (colEl) {
+        const rgb = colEl.getAttribute('rgb');
+        if (rgb && rgb.length === 8) hex = `#${rgb.slice(2).toLowerCase()}`;
+        else if (rgb && rgb.length === 6) hex = `#${rgb.toLowerCase()}`;
+        else if (colEl.getAttribute('theme') === '1') hex = '#000000';
+      }
+      fontColors.push(hex);
+    });
+    const xfNodes = stDoc.querySelectorAll('cellXfs > xf');
+    xfNodes.forEach(xf => {
+      const fId = parseInt(xf.getAttribute('fontId') || '0', 10);
+      xfFontColors.push(fontColors[fId] || '');
+    });
+  }
+
   // Parse sharedStrings.xml
   const sharedStrings = [];
   const ssXml = await readEntryText('xl/sharedStrings.xml');
@@ -4337,6 +4445,8 @@ async function parseXlsxFileToRows(file) {
       const ref = cellEl.getAttribute('r') || '';
       const colIdx = ref ? colRefToIndex(ref) : c;
       const type = cellEl.getAttribute('t') || '';
+      const styleIdx = parseInt(cellEl.getAttribute('s') || '-1', 10);
+      const cellColor = styleIdx >= 0 && xfFontColors[styleIdx] ? xfFontColors[styleIdx] : '';
 
       let val = '';
       if (type === 's') {
@@ -4351,16 +4461,45 @@ async function parseXlsxFileToRows(file) {
         val = vNode ? vNode.textContent : '';
       }
 
-      while (rowCells.length <= colIdx) rowCells.push('');
-      rowCells[colIdx] = (val || '').trim();
+      while (rowCells.length <= colIdx) rowCells.push({ text: '', color: '' });
+      rowCells[colIdx] = { text: (val || '').trim(), color: cellColor };
     }
-    if (rowCells.some(v => v !== '')) rows.push(rowCells);
+    if (rowCells.some(v => v.text !== '')) rows.push(rowCells);
   }
   return rows;
 }
 
+function normalizeCssColorToHex(colorStr) {
+  if (!colorStr) return '';
+  const s = colorStr.trim().toLowerCase();
+  if (s.startsWith('#')) {
+    if (s.length === 4) return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+    return s.slice(0, 7);
+  }
+  const rgbMatch = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+  if (rgbMatch) {
+    const toHex = (n) => Math.max(0, Math.min(255, parseInt(n, 10))).toString(16).padStart(2, '0');
+    return `#${toHex(rgbMatch[1])}${toHex(rgbMatch[2])}${toHex(rgbMatch[3])}`;
+  }
+  return '';
+}
+
+function hexColorDistance(hexA, hexB) {
+  const parse = (h) => {
+    const clean = (h || '#000000').replace('#', '');
+    return [
+      parseInt(clean.slice(0, 2), 16) || 0,
+      parseInt(clean.slice(2, 4), 16) || 0,
+      parseInt(clean.slice(4, 6), 16) || 0
+    ];
+  };
+  const [r1, g1, b1] = parse(hexA);
+  const [r2, g2, b2] = parse(hexB);
+  return (r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2;
+}
+
 // ==========================================================================
-// EXCEL Importer (支援 .xlsx / .xls / .csv，自動建立未存在員工並覆蓋班表)
+// EXCEL Importer (支援 .xlsx / .xls / .csv，自動建立未存在員工並匯入顏色)
 // ==========================================================================
 async function importExcelSchedule(file) {
   try {
@@ -4376,11 +4515,14 @@ async function importExcelSchedule(file) {
       if (content.includes('<table') || content.includes('<tr')) {
         const doc = new DOMParser().parseFromString(content, 'text/html');
         rows = Array.from(doc.querySelectorAll('tr')).map(tr =>
-          Array.from(tr.querySelectorAll('th, td')).map(cell => cell.textContent.trim())
+          Array.from(tr.querySelectorAll('th, td')).map(cell => ({
+            text: cell.textContent.trim(),
+            color: normalizeCssColorToHex(cell.style ? cell.style.color : '')
+          }))
         );
       } else {
         rows = content.split(/\r?\n/).filter(l => l.trim()).map(line =>
-          line.split(',').map(c => c.replace(/^"|"$/g, '').trim())
+          line.split(',').map(c => ({ text: c.replace(/^"|"$/g, '').trim(), color: '' }))
         );
       }
     }
@@ -4399,19 +4541,36 @@ async function importExcelSchedule(file) {
       targetMonth = parseInt(ymMatch[2], 10) - 1;
     }
 
-    const findShiftByCellText = (rawText) => {
+    const findShiftByCellText = (rawText, cellColor = '') => {
       if (!rawText || rawText === '-') return null;
       const cleaned = rawText.replace(/\s*\(\+[\d.]+h\)\s*$/i, '').trim();
       const bracketMatch = cleaned.match(/^(.+?)\s*\[(.+?)\]$/);
       const codeCandidate = bracketMatch ? bracketMatch[2].trim() : cleaned;
       const nameCandidate = bracketMatch ? bracketMatch[1].trim() : cleaned;
 
-      return state.shifts.find(s =>
+      const matches = state.shifts.filter(s =>
         (s.enCode && s.enCode.toUpperCase() === codeCandidate.toUpperCase()) ||
         (s.code && s.code.toUpperCase() === codeCandidate.toUpperCase()) ||
         s.name === nameCandidate ||
         s.name === cleaned
-      ) || null;
+      );
+      if (matches.length === 0) return null;
+      if (matches.length === 1) return matches[0];
+
+      // 多個班別同代碼 (例如 H：紅色休假 vs 藍色排休) -> 依文字顏色最接近者配對
+      if (cellColor) {
+        let best = matches[0];
+        let bestDist = hexColorDistance(cellColor, best.textColor || '#000000');
+        for (let i = 1; i < matches.length; i++) {
+          const dist = hexColorDistance(cellColor, matches[i].textColor || '#000000');
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = matches[i];
+          }
+        }
+        return best;
+      }
+      return matches[0];
     };
 
     const AUTO_STAFF_COLORS = ['#6366f1', '#ec4899', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6', '#f43f5e', '#14b8a6'];
@@ -4423,7 +4582,7 @@ async function importExcelSchedule(file) {
       if (cells.length < 2) return;
 
       // 若遇到班別說明列 (如 A | 9:30~18:30)，代表排班表格結束，清除日期欄位對應
-      if (cells.some(c => /\d{1,2}:\d{2}\s*[~～-]/.test(c))) {
+      if (cells.some(c => /\d{1,2}:\d{2}\s*[~～-]/.test(c.text))) {
         currentColDateMap = {};
         return;
       }
@@ -4432,7 +4591,7 @@ async function importExcelSchedule(file) {
       const dateMap = {};
       let dateHits = 0;
       for (let c = 1; c < cells.length; c++) {
-        const val = cells[c];
+        const val = cells[c].text;
         const slashMatch = val.match(/^(\d{1,2})\/(\d{1,2})$/);
         const numMatch = val.match(/^(\d{1,2})號?$/);
         const mmddMatch = val.match(/^(\d{2})(\d{2})$/);
@@ -4460,7 +4619,7 @@ async function importExcelSchedule(file) {
       }
 
       // 檢查是否為員工列
-      const staffRaw = (cells[0] || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+      const staffRaw = (cells[0] ? cells[0].text : '').replace(/\s*\([^)]*\)\s*$/, '').trim();
       if (!staffRaw || Object.keys(currentColDateMap).length === 0) return;
 
       let staff = state.staff.find(s => s.name === staffRaw);
@@ -4470,8 +4629,8 @@ async function importExcelSchedule(file) {
           s.name === staffRaw || s.code === staffRaw || s.enCode === staffRaw
         );
         const hasValidShiftCell = Object.keys(currentColDateMap).some(colIdxStr => {
-          const cVal = (cells[parseInt(colIdxStr, 10)] || '').trim();
-          return !!findShiftByCellText(cVal);
+          const cellObj = cells[parseInt(colIdxStr, 10)];
+          return !!(cellObj && findShiftByCellText(cellObj.text, cellObj.color));
         });
         if (isShiftLabel || !hasValidShiftCell) return;
 
@@ -4495,7 +4654,9 @@ async function importExcelSchedule(file) {
 
       Object.entries(currentColDateMap).forEach(([colIdxStr, dateIso]) => {
         const colIdx = parseInt(colIdxStr, 10);
-        const cellVal = (cells[colIdx] || '').trim();
+        const cellObj = cells[colIdx] || { text: '', color: '' };
+        const cellVal = cellObj.text;
+        const cellColor = cellObj.color;
         const key = `${staff.id}_${dateIso}`;
         const otMatch = cellVal.match(/\(\+([\d.]+)h\)/i);
         const otHours = otMatch ? (parseFloat(otMatch[1]) || 0) : 0;
@@ -4503,8 +4664,11 @@ async function importExcelSchedule(file) {
         if (!cellVal || cellVal === '-') {
           delete state.schedules[key];
         } else {
-          const matchedShift = findShiftByCellText(cellVal);
+          const matchedShift = findShiftByCellText(cellVal, cellColor);
           if (matchedShift) {
+            if (cellColor) {
+              matchedShift.textColor = cellColor;
+            }
             state.schedules[key] = {
               shiftId: matchedShift.id,
               otHours,
