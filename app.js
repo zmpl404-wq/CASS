@@ -493,6 +493,14 @@ function applyParsedState(parsed) {
   state.roles = parsed.roles && parsed.roles.length > 0 ? parsed.roles : [...DEFAULT_ROLES];
   state.schedules = parsed.schedules || {};
   state.periodMode = parsed.periodMode || 'month';
+  if (parsed.periodStartIso && parsed.periodEndIso) {
+    const ps = new Date(parsed.periodStartIso);
+    const pe = new Date(parsed.periodEndIso);
+    if (!isNaN(ps.getTime()) && !isNaN(pe.getTime())) {
+      state.periodStart = ps;
+      state.periodEnd = pe;
+    }
+  }
   state.shiftDisplayLang = parsed.shiftDisplayLang || 'zh';
   state.otMultiplier = typeof parsed.otMultiplier === 'number' ? parsed.otMultiplier : 1.34;
   
@@ -626,6 +634,8 @@ function saveState() {
       roles: state.roles,
       schedules: state.schedules,
       periodMode: state.periodMode,
+      periodStartIso: state.periodStart ? state.periodStart.toISOString() : null,
+      periodEndIso: state.periodEnd ? state.periodEnd.toISOString() : null,
       shiftDisplayLang: state.shiftDisplayLang,
       otMultiplier: state.otMultiplier,
       rules: state.rules,
@@ -4694,7 +4704,7 @@ async function importExcelSchedule(file) {
     renderAll();
     renderRolesManagementUI();
     const createdMsg = createdStaffCount > 0 ? `，並自動建立 ${createdStaffCount} 位員工` : '';
-    showToast(`📥 已成功匯入 EXCEL 並覆蓋班表（更新 ${updatedCount} 筆班別${createdMsg}）！`, 'success');
+    showToast(`📥 已成功匯入 EXCEL、覆蓋班表並自動存檔（更新 ${updatedCount} 筆班別${createdMsg}）！`, 'success');
   } catch (err) {
     showToast(`EXCEL 匯入失敗：${err.message}`, 'warning');
   }
