@@ -493,12 +493,14 @@ function applyParsedState(parsed) {
   state.roles = parsed.roles && parsed.roles.length > 0 ? parsed.roles : [...DEFAULT_ROLES];
   state.schedules = parsed.schedules || {};
   state.periodMode = parsed.periodMode || 'month';
+  state._hasSavedPeriod = false;
   if (parsed.periodStartIso && parsed.periodEndIso) {
     const ps = new Date(parsed.periodStartIso);
     const pe = new Date(parsed.periodEndIso);
     if (!isNaN(ps.getTime()) && !isNaN(pe.getTime())) {
       state.periodStart = ps;
       state.periodEnd = pe;
+      state._hasSavedPeriod = true;
     }
   }
   state.shiftDisplayLang = parsed.shiftDisplayLang || 'zh';
@@ -594,10 +596,12 @@ async function loadState() {
     }
   }
 
-  // 計算並設定當前的排班週期範圍
-  const range = calculatePeriodRange(state.periodMode, new Date());
-  state.periodStart = range.start;
-  state.periodEnd = range.end;
+  // 計算並設定當前的排班週期範圍（若雲端或本地有儲存週期則優先保留）
+  if (!state._hasSavedPeriod) {
+    const range = calculatePeriodRange(state.periodMode, new Date());
+    state.periodStart = range.start;
+    state.periodEnd = range.end;
+  }
 
   // 同步 UI 介面的選項數值
   if (elPeriodModeSelect) elPeriodModeSelect.value = state.periodMode;
@@ -626,7 +630,7 @@ function findAndSelectToday() {
  * 儲存狀態主函式：當畫面資料變動時，
  * 同時寫入 LocalStorage（保障離線可用）並非同步上傳至 Google 試算表（雲端同步）。
  */
-function saveState() {
+async function saveState() {
   try {
     const payload = {
       staff: state.staff,
@@ -646,21 +650,26 @@ function saveState() {
       customShiftRequirements: state.customShiftRequirements || []
     };
 
+    const serialized = JSON.stringify(payload);
+
     // 1. 寫入本地 LocalStorage 作為快速備份
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    localStorage.setItem(STORAGE_KEY, serialized);
 
-    // 2. 非同步將完整狀態上傳到 Google 試算表 (使用 no-cors 避免瀏覽器攔截)
-    fetch(GAS_WEB_APP_URL, {
+    // 2. 上傳完整狀態到 Google 試算表（與 loadState 相同方式，不使用 no-cors 以取得實際回應狀態）
+    const response = await fetch(GAS_WEB_APP_URL, {
       method: "POST",
-      mode: "no-cors", 
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "save", payload: payload })
-    }).catch(err => {
-      console.error('雲端同步失敗（資料已安全暫存於本地）:', err);
     });
-
+    const result = await response.json();
+    if (!result || result.status !== "success") {
+      const errMsg = (result && result.message) ? result.message : '雲端回傳非成功狀態';
+      console.error('雲端同步失敗:', errMsg);
+      return { ok: false, error: errMsg };
+    }
+    return { ok: true };
   } catch (e) {
-    console.error('儲存狀態發生錯誤:', e);
+    console.error('雲端同步失敗（資料已安全暫存於本地）:', e);
+    return { ok: false, error: e.message || '連線失敗' };
   }
 }
 
@@ -4700,11 +4709,16 @@ async function importExcelSchedule(file) {
       state.periodEnd = new Date(targetYear, targetMonth + 1, 0);
     }
 
-    saveState();
     renderAll();
     renderRolesManagementUI();
+    const cloudRes = await saveState();
     const createdMsg = createdStaffCount > 0 ? `，並自動建立 ${createdStaffCount} 位員工` : '';
-    showToast(`📥 已成功匯入 EXCEL、覆蓋班表並自動存檔（更新 ${updatedCount} 筆班別${createdMsg}）！`, 'success');
+    if (cloudRes && cloudRes.ok) {
+      showToast(`📥 已成功匯入 EXCEL 並覆蓋雲端試算表（更新 ${updatedCount} 筆班別${createdMsg}）！`, 'success');
+    } else {
+      const reason = cloudRes && cloudRes.error ? `（${cloudRes.error}）` : '';
+      showToast(`⚠️ 已匯入本地班表（更新 ${updatedCount} 筆${createdMsg}），但雲端存檔失敗${reason}`, 'warning');
+    }
   } catch (err) {
     showToast(`EXCEL 匯入失敗：${err.message}`, 'warning');
   }
@@ -5560,7 +5574,6 @@ async function importExcelSchedule(file) {
     if (btnSettingsViewSchedule) {
       btnSettingsViewSchedule.addEventListener('click', () => {
         if (elSettingsModal) elSettingsModal.classList.remove('open');
-        switchView('week');
       });
     }
 
