@@ -270,6 +270,7 @@
     periodStart: new Date(),
     periodEnd: new Date(),
     selectedDayIndex: 0,
+    selectedCalendarStaffId: null,
     currentView: window.innerWidth <= 768 ? 'day' : 'day',
     // Shift Display Language: 'zh' or 'en'
     shiftDisplayLang: 'zh',
@@ -307,6 +308,7 @@
   const elPeriodDisplayBadge = document.getElementById('period-display-badge');
 
   const elDateCarousel = document.getElementById('mobile-date-carousel');
+  const elCalendarStaffSelector = document.getElementById('calendar-staff-selector');
   const elDaySummaryTitle = document.getElementById('day-summary-title');
   const elDaySummaryHeadcount = document.getElementById('day-summary-headcount');
   const elMobileStaffCards = document.getElementById('mobile-staff-cards-list');
@@ -1084,172 +1086,330 @@ function saveState() {
   }
 
   // ==========================================================================
-  // VIEW 1: Mobile-Friendly Day Carousel & Cards Mode
+  // Universal Staff Drag-to-Reorder Helper (支援滑鼠與觸控上下拖曳調整人員順序 + 動畫回饋)
+  // ==========================================================================
+  function attachStaffDragReorder(container, itemSelector, handleSelector, onAfterReorder, axis = 'y') {
+    if (!container) return;
+    if (container.dataset.dragReorderBound === '1') return;
+    container.dataset.dragReorderBound = '1';
+
+    container.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest(handleSelector);
+      if (!handle || !container.contains(handle)) return;
+
+      const draggedItem = handle.closest(itemSelector);
+      if (!draggedItem || !container.contains(draggedItem)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (navigator.vibrate) navigator.vibrate(10);
+
+      let lastPointerX = e.clientX;
+      let lastPointerY = e.clientY;
+      let offsetX = 0;
+      let offsetY = 0;
+
+      draggedItem.classList.add('is-dragging-staff');
+      draggedItem.style.transform = 'translate3d(0, 0, 0) scale(1.02)';
+      try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+
+      const animateSwap = (sibling, insertFn) => {
+        const prevRect = sibling.getBoundingClientRect();
+        const prevDraggedRect = draggedItem.getBoundingClientRect();
+
+        insertFn();
+
+        const newDraggedRect = draggedItem.getBoundingClientRect();
+        offsetX += prevDraggedRect.left - newDraggedRect.left;
+        offsetY += prevDraggedRect.top - newDraggedRect.top;
+        draggedItem.style.transform = `translate3d(${offsetX}px, ${offsetY}px, 0) scale(1.02)`;
+
+        const newRect = sibling.getBoundingClientRect();
+        const dx = prevRect.left - newRect.left;
+        const dy = prevRect.top - newRect.top;
+        if (dx !== 0 || dy !== 0) {
+          sibling.style.transition = 'none';
+          sibling.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          void sibling.offsetWidth;
+          sibling.style.transition = 'transform 0.18s cubic-bezier(0.2, 0, 0, 1)';
+          sibling.style.transform = 'translate3d(0, 0, 0)';
+        }
+
+        if (navigator.vibrate) navigator.vibrate(6);
+      };
+
+      const moveHandler = (moveEvent) => {
+        const clientX = moveEvent.clientX;
+        const clientY = moveEvent.clientY;
+        offsetX += clientX - lastPointerX;
+        offsetY += clientY - lastPointerY;
+        lastPointerX = clientX;
+        lastPointerY = clientY;
+
+        if (axis === 'xy') {
+          draggedItem.style.transform = `translate3d(${offsetX}px, ${offsetY}px, 0) scale(1.02)`;
+        } else {
+          draggedItem.style.transform = `translate3d(0, ${offsetY}px, 0) scale(1.02)`;
+        }
+
+        const siblings = Array.from(container.querySelectorAll(itemSelector));
+        for (const sibling of siblings) {
+          if (sibling === draggedItem) continue;
+          const rect = sibling.getBoundingClientRect();
+
+          if (axis === 'xy') {
+            if (
+              clientX >= rect.left &&
+              clientX <= rect.right &&
+              clientY >= rect.top &&
+              clientY <= rect.bottom
+            ) {
+              const midX = rect.left + rect.width / 2;
+              animateSwap(sibling, () => {
+                if (clientX < midX) {
+                  container.insertBefore(draggedItem, sibling);
+                } else {
+                  container.insertBefore(draggedItem, sibling.nextSibling);
+                }
+              });
+              break;
+            }
+          } else {
+            const midY = rect.top + rect.height / 2;
+            const draggedIdx = siblings.indexOf(draggedItem);
+            const siblingIdx = siblings.indexOf(sibling);
+            if (draggedIdx < siblingIdx && clientY > midY) {
+              animateSwap(sibling, () => container.insertBefore(draggedItem, sibling.nextSibling));
+              break;
+            } else if (draggedIdx > siblingIdx && clientY < midY) {
+              animateSwap(sibling, () => container.insertBefore(draggedItem, sibling));
+              break;
+            }
+          }
+        }
+      };
+
+      const endHandler = () => {
+        draggedItem.classList.remove('is-dragging-staff');
+        draggedItem.style.transition = 'transform 0.18s cubic-bezier(0.2, 0, 0, 1)';
+        draggedItem.style.transform = 'translate3d(0, 0, 0) scale(1)';
+
+        setTimeout(() => {
+          draggedItem.style.transition = '';
+          draggedItem.style.transform = '';
+          container.querySelectorAll(itemSelector).forEach(el => {
+            el.style.transition = '';
+            el.style.transform = '';
+          });
+        }, 200);
+
+        document.removeEventListener('pointermove', moveHandler);
+        document.removeEventListener('pointerup', endHandler);
+        document.removeEventListener('pointercancel', endHandler);
+
+        const newOrderedIds = Array.from(container.querySelectorAll(itemSelector))
+          .map(el => el.dataset.staffId)
+          .filter(Boolean);
+
+        if (newOrderedIds.length === state.staff.length) {
+          const staffMap = new Map(state.staff.map(s => [s.id, s]));
+          const reordered = newOrderedIds.map(id => staffMap.get(id)).filter(Boolean);
+          if (reordered.length === state.staff.length) {
+            const changed = reordered.some((s, idx) => s.id !== state.staff[idx].id);
+            if (changed) {
+              state.staff = reordered;
+              saveState();
+              renderAll();
+              if (typeof onAfterReorder === 'function') onAfterReorder();
+              const settled = container.querySelector(`${itemSelector}[data-staff-id="${draggedItem.dataset.staffId}"]`);
+              if (settled) settled.classList.add('staff-drop-settled');
+              showToast('已更新人員排列順序', 'success');
+            }
+          }
+        }
+      };
+
+      document.addEventListener('pointermove', moveHandler);
+      document.addEventListener('pointerup', endHandler);
+      document.addEventListener('pointercancel', endHandler);
+    });
+  }
+
+  // ==========================================================================
+  // VIEW 1: Calendar View with Staff Switcher (月曆檢視排班與人員切換)
   // ==========================================================================
   function renderMobileDayView() {
     const periodDays = getPeriodDays();
     if (periodDays.length === 0) return;
 
-    if (state.selectedDayIndex < 0 || state.selectedDayIndex >= periodDays.length) {
-      state.selectedDayIndex = 0;
+    if (state.staff.length === 0) {
+      if (elCalendarStaffSelector) elCalendarStaffSelector.innerHTML = '<span style="font-size:0.8rem;color:var(--text-muted);">尚無員工</span>';
+      if (elDaySummaryTitle) elDaySummaryTitle.textContent = '請先新增員工';
+      if (elDaySummaryHeadcount) elDaySummaryHeadcount.innerHTML = '-';
+      if (elMobileStaffCards) elMobileStaffCards.innerHTML = '';
+      return;
     }
 
-    const currentDay = periodDays[state.selectedDayIndex];
-    const currentDayIso = formatDateIso(currentDay);
-    const dayOfWeek = currentDay.getDay();
+    // Ensure selectedCalendarStaffId is valid
+    let selectedStaff = state.staff.find(s => s.id === state.selectedCalendarStaffId);
+    if (!selectedStaff) {
+      selectedStaff = state.staff[0];
+      state.selectedCalendarStaffId = selectedStaff.id;
+    }
 
-    // 1. Render Carousel Tabs (指尖大小一格，顯示月/日(星期)與上班人數)
-    if (elDateCarousel) {
-      elDateCarousel.innerHTML = '';
-      const headcountRules = state.rules.headcount || { weekdayMin: 3, weekendMin: 2, customDates: [] };
+    // 1. Render Collapsible Staff Selector Menu (with drag-to-reorder handle)
+    const triggerLabelEl = document.getElementById('calendar-staff-trigger-label');
+    const triggerBtnEl = document.getElementById('btn-calendar-staff-trigger');
+    if (triggerLabelEl) {
+      triggerLabelEl.innerHTML = `
+        <span class="calendar-staff-dot" style="background:${selectedStaff.color};"></span>
+        <span>${escapeHtml(selectedStaff.name)}</span>
+        <span class="staff-role-badge" style="font-size:0.68rem;">${escapeHtml(selectedStaff.role)}</span>
+      `;
+    }
 
-      periodDays.forEach((d, idx) => {
+    if (elCalendarStaffSelector) {
+      elCalendarStaffSelector.innerHTML = '';
+      state.staff.forEach(staff => {
         const item = document.createElement('div');
-        const isSelected = idx === state.selectedDayIndex;
-        const dIso = formatDateIso(d);
-        const dow = d.getDay();
-        const isWk = dow === 0 || dow === 6;
-
-        let dayTarget = isWk ? headcountRules.weekendMin : headcountRules.weekdayMin;
-        if (headcountRules.customDates) {
-          const match = headcountRules.customDates.find(c => c.date === dIso);
-          if (match && typeof match.min === 'number') dayTarget = match.min;
-        }
-
-        let dayOnDuty = 0;
-        state.staff.forEach(s => {
-          const entry = getScheduleEntry(s.id, dIso);
-          if (entry && entry.shiftId) {
-            const shift = state.shifts.find(sh => sh.id === entry.shiftId);
-            if (shift && !shift.isLeave && shift.hours > 0) dayOnDuty++;
-          }
-        });
-
-        item.className = `day-chip date-carousel-item ${isSelected ? 'active' : ''} ${isWk ? 'is-weekend' : ''}`;
+        const isActive = staff.id === selectedStaff.id;
+        item.className = `calendar-staff-menu-item ${isActive ? 'active' : ''}`;
+        item.dataset.staffId = staff.id;
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', isActive ? 'true' : 'false');
         item.innerHTML = `
-          <div class="day-chip-name">${d.getMonth() + 1}/${d.getDate()}(${DAY_NAMES_SHORT_ZH[dow]})</div>
-          <div class="day-chip-badge ${dayOnDuty >= dayTarget ? 'is-sufficient' : 'is-shortage'}">${dayOnDuty}人上班</div>
+          <div class="calendar-staff-menu-item-left">
+            <span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span>
+            <span class="calendar-staff-dot" style="background:${staff.color};"></span>
+            <span>${escapeHtml(staff.name)}</span>
+            <span class="staff-role-badge" style="font-size:0.68rem;">${escapeHtml(staff.role)}</span>
+          </div>
+          <span>${isActive ? '✓' : ''}</span>
         `;
-        item.addEventListener('click', () => {
-          state.selectedDayIndex = idx;
+        item.addEventListener('click', (e) => {
+          if (e.target.closest('.staff-drag-handle')) return;
+          state.selectedCalendarStaffId = staff.id;
+          elCalendarStaffSelector.classList.remove('open');
+          if (triggerBtnEl) triggerBtnEl.setAttribute('aria-expanded', 'false');
           renderMobileDayView();
         });
-        elDateCarousel.appendChild(item);
+        elCalendarStaffSelector.appendChild(item);
       });
-
-      const activeItem = elDateCarousel.children[state.selectedDayIndex];
-      if (activeItem) {
-        activeItem.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-      }
+      attachStaffDragReorder(elCalendarStaffSelector, '.calendar-staff-menu-item', '.staff-drag-handle');
     }
 
-    // 2. Headcount requirement & adequacy
-    const headcountRules = state.rules.headcount || { weekdayMin: 3, weekendMin: 2, customDates: [] };
-    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-    let targetHeadcount = isWeekend ? headcountRules.weekendMin : headcountRules.weekdayMin;
-    if (headcountRules.customDates) {
-      const match = headcountRules.customDates.find(c => c.date === currentDayIso);
-      if (match && typeof match.min === 'number') targetHeadcount = match.min;
-    }
-
-    let onDutyCount = 0;
-    let offCount = 0;
-
-    state.staff.forEach(s => {
-      const entry = getScheduleEntry(s.id, currentDayIso);
+    // 2. Render Staff Summary Banner
+    const breakdown = getStaffHoursBreakdown(selectedStaff.id, periodDays);
+    let leaveCount = 0;
+    periodDays.forEach(d => {
+      const entry = getScheduleEntry(selectedStaff.id, formatDateIso(d));
       if (entry && entry.shiftId) {
-        const shift = state.shifts.find(sh => sh.id === entry.shiftId);
-        if (shift && !shift.isLeave && shift.hours > 0) {
-          onDutyCount++;
-        } else {
-          offCount++;
-        }
-      } else {
-        offCount++;
+        const sh = state.shifts.find(s => s.id === entry.shiftId);
+        if (sh && (sh.isLeave || sh.hours === 0)) leaveCount++;
       }
     });
 
     if (elDaySummaryTitle) {
-      const fullDayStr = `${currentDay.getFullYear()}年${currentDay.getMonth() + 1}月${currentDay.getDate()}日 (${DAY_NAMES_ZH[dayOfWeek]})`;
-      elDaySummaryTitle.textContent = fullDayStr;
+      const firstDay = periodDays[0];
+      const lastDay = periodDays[periodDays.length - 1];
+      const rangeStr = (firstDay.getMonth() === lastDay.getMonth())
+        ? `${firstDay.getFullYear()}年${firstDay.getMonth() + 1}月`
+        : `${firstDay.getMonth() + 1}/${firstDay.getDate()} ~ ${lastDay.getMonth() + 1}/${lastDay.getDate()}`;
+      elDaySummaryTitle.innerHTML = `
+        <span style="display:inline-flex;align-items:center;gap:0.4rem;">
+          <span class="calendar-staff-dot" style="background:${selectedStaff.color};width:11px;height:11px;"></span>
+          <span>${escapeHtml(selectedStaff.name)}</span>
+          <span class="staff-role-badge">${escapeHtml(selectedStaff.role)}</span>
+          <span style="font-size:0.78rem;color:var(--text-muted);font-weight:500;">(${rangeStr})</span>
+        </span>
+      `;
     }
 
     if (elDaySummaryHeadcount) {
-      const isAdequate = onDutyCount >= targetHeadcount;
       elDaySummaryHeadcount.innerHTML = `
-        <div class="day-headcount-wrapper">
-          <span>上班 <b>${onDutyCount}</b> 人 / 需 <button type="button" class="btn-headcount-edit" id="btn-edit-day-headcount" title="點擊設定此日最低人力（連動除錯人力設定）"><b>${targetHeadcount}</b> 人 ✏️</button></span>
-          <span class="headcount-light ${isAdequate ? 'light-green' : 'light-red'}" title="${isAdequate ? '人力充足（亮綠燈）' : '人數不足（亮紅燈）'}"></span>
+        <div class="day-headcount-wrapper" style="gap:0.6rem;font-size:0.82rem;">
+          <span>工時 <b>${breakdown.totalHours}h</b></span>
+          <span>休假 <b>${leaveCount}</b> 天</span>
         </div>
       `;
-
-      const btnEditHeadcount = document.getElementById('btn-edit-day-headcount');
-      if (btnEditHeadcount) {
-        btnEditHeadcount.addEventListener('click', () => {
-          editDayHeadcountTarget(currentDayIso, dayOfWeek, targetHeadcount);
-        });
-      }
     }
 
-    // 3. Render Staff Cards for selected day (精簡為每排 3 格小方塊，僅顯示上班出勤員工)
+    // 3. Render 7-Column Calendar Grid for Selected Staff
     if (elMobileStaffCards) {
       elMobileStaffCards.innerHTML = '';
+      const grid = document.createElement('div');
+      grid.className = 'calendar-grid';
 
-      const workingStaffList = state.staff.filter(staff => {
-        const entry = getScheduleEntry(staff.id, currentDayIso);
-        if (!entry || !entry.shiftId) return false;
-        const shift = state.shifts.find(s => s.id === entry.shiftId);
-        return shift && !shift.isLeave && shift.hours > 0;
+      // Weekday headers (日 ~ 六)
+      DAY_NAMES_SHORT_ZH.forEach((dayChar, idx) => {
+        const hdr = document.createElement('div');
+        const isWk = idx === 0 || idx === 6;
+        hdr.className = `calendar-weekday-header ${isWk ? 'is-weekend' : ''}`;
+        hdr.textContent = dayChar;
+        grid.appendChild(hdr);
       });
 
-      if (workingStaffList.length === 0) {
-        elMobileStaffCards.innerHTML = `
-          <div style="text-align:center;padding:2.5rem 1rem;color:var(--text-muted);background:var(--glass-bg);border:1px dashed var(--border-color);border-radius:var(--radius-lg);width:100%;">
-            <div style="font-size:1.8rem;margin-bottom:0.4rem;">☕</div>
-            <div style="font-size:0.9rem;font-weight:700;color:var(--text-secondary);">本日暫無上班出勤人員</div>
-            <div style="font-size:0.75rem;margin-top:0.25rem;">可點擊上方導覽切換至「當期」或「總表」為同仁排班</div>
-          </div>
-        `;
-      } else {
-        const grid = document.createElement('div');
-        grid.className = 'mobile-staff-mini-grid';
+      // Leading empty cells to align first day of period with its weekday
+      const leadingEmptyCount = periodDays[0].getDay();
+      for (let i = 0; i < leadingEmptyCount; i++) {
+        const emptyCell = document.createElement('div');
+        emptyCell.className = 'calendar-empty-cell';
+        grid.appendChild(emptyCell);
+      }
 
-        workingStaffList.forEach(staff => {
-          const entry = getScheduleEntry(staff.id, currentDayIso);
-          const shift = state.shifts.find(s => s.id === entry.shiftId);
-          const card = document.createElement('div');
-          card.className = 'staff-mini-card';
+      const todayIso = formatDateIso(new Date());
 
-          const shiftCodeText = getShiftDisplayShort(shift);
-          const otText = (entry && entry.otHours > 0) ? `+${entry.otHours}h` : '';
-          const elText = (entry && entry.earlyLeaveHours > 0) ? `-${entry.earlyLeaveHours}h` : '';
-          const shiftDisplayName = (state.shiftDisplayLang === 'en') ? (shift.enCode || shift.code || shift.name) : shift.name;
+      periodDays.forEach((d, idx) => {
+        const dateIso = formatDateIso(d);
+        const dow = d.getDay();
+        const isWk = dow === 0 || dow === 6;
+        const isToday = dateIso === todayIso;
+        const dayName = state.shiftDisplayLang === 'en' ? DAY_NAMES_EN[dow] : DAY_NAMES_ZH[dow];
 
-          const pillStyleObj = getShiftPillStyle(shift);
-          const shiftCardStyle = `background:${pillStyleObj.bg};color:${pillStyleObj.color};border:${pillStyleObj.border};`;
+        const entry = getScheduleEntry(selectedStaff.id, dateIso);
+        const shift = entry && entry.shiftId ? state.shifts.find(s => s.id === entry.shiftId) : null;
 
-          card.innerHTML = `
-            <div class="staff-mini-card-avatar" style="background:${staff.color};border-color:${staff.color};">
-              ${staff.name.slice(0, 1)}
-            </div>
-            <div class="staff-mini-card-name" title="${escapeHtml(staff.name)}">${escapeHtml(staff.name)}</div>
-            <div class="staff-mini-card-role">${escapeHtml(staff.role)}</div>
-            <div class="staff-mini-card-shift" style="${shiftCardStyle}" title="${escapeHtml(shift.name)}">
-              <span style="color:${pillStyleObj.color};">${escapeHtml(shiftDisplayName)}</span>
-              ${otText ? `<span class="ot-badge" style="margin-left:2px;font-size:0.65rem;">${otText}</span>` : ''}
-              ${elText ? `<span class="ot-badge" style="margin-left:2px;font-size:0.65rem;background:rgba(239,68,68,0.3);color:#fee2e2;">${elText}</span>` : ''}
+        const cell = document.createElement('div');
+        cell.className = `calendar-day-cell ${isWk ? 'is-weekend' : ''} ${isToday ? 'is-today' : ''}`;
+
+        const dateLabel = (idx === 0 || d.getDate() === 1)
+          ? `${d.getMonth() + 1}/${d.getDate()}`
+          : `${d.getDate()}`;
+
+        let shiftHtml = `<div class="calendar-day-shift is-empty">-</div>`;
+        if (shift) {
+          const pStyle = getShiftPillStyle(shift);
+          const shiftText = getShiftDisplayShort(shift);
+          const otText = (entry && entry.otHours > 0) ? `<span class="ot-badge" style="font-size:0.6rem;margin-left:2px;">+${entry.otHours}h</span>` : '';
+          const elText = (entry && entry.earlyLeaveHours > 0) ? `<span class="ot-badge" style="font-size:0.6rem;margin-left:2px;background:rgba(239,68,68,0.28);color:#fee2e2;">-${entry.earlyLeaveHours}h</span>` : '';
+
+          shiftHtml = `
+            <div class="calendar-day-shift" style="background:${pStyle.bg};color:${pStyle.color};border:${pStyle.border};" title="${escapeHtml(shift.name)} ${shift.start}~${shift.end}">
+              <span>${escapeHtml(shiftText)}</span>${otText}${elText}
             </div>
           `;
+        }
 
-          card.addEventListener('click', () => {
-            openBottomSheet(staff, currentDayIso, DAY_NAMES_ZH[dayOfWeek]);
-          });
+        cell.innerHTML = `
+          <div class="calendar-day-top">
+            <span class="calendar-day-num">${dateLabel}</span>
+          </div>
+          ${shiftHtml}
+        `;
 
-          grid.appendChild(card);
+        cell.addEventListener('click', () => {
+          if (window.innerWidth <= 768) {
+            openBottomSheet(selectedStaff, dateIso, dayName);
+          } else {
+            openShiftPicker(selectedStaff.id, dateIso, cell);
+          }
         });
 
-        elMobileStaffCards.appendChild(grid);
-      }
+        grid.appendChild(cell);
+      });
+
+      elMobileStaffCards.appendChild(grid);
     }
   }
 
@@ -1299,6 +1459,7 @@ function saveState() {
       const breakdown = getStaffHoursBreakdown(staff.id, days);
       const card = document.createElement('div');
       card.className = 'staff-weekly-card';
+      card.dataset.staffId = staff.id;
 
       const header = document.createElement('div');
       header.className = 'staff-weekly-card-header';
@@ -1360,6 +1521,7 @@ function saveState() {
 
       header.innerHTML = `
         <div style="display:flex;align-items:center;gap:0.65rem;">
+          <span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span>
           <div class="staff-avatar" style="background:${staff.color};width:32px;height:32px;font-size:0.8rem;">
             ${staff.name.slice(0, 1)}
           </div>
@@ -1416,6 +1578,7 @@ function saveState() {
       card.appendChild(grid);
       elStaffWeeklyList.appendChild(card);
     });
+    attachStaffDragReorder(elStaffWeeklyList, '.staff-weekly-card', '.staff-drag-handle');
   }
 
   // ==========================================================================
@@ -1463,6 +1626,7 @@ function saveState() {
     elTableBody.innerHTML = '';
     state.staff.forEach(staff => {
       const tr = document.createElement('tr');
+      tr.dataset.staffId = staff.id;
 
       const roleInitial = staff.role ? staff.role.trim().slice(0, 1) : '';
       const roleInitialHtml = roleInitial ? `<span class="staff-role-initial">${escapeHtml(roleInitial)}</span>` : '';
@@ -1470,6 +1634,7 @@ function saveState() {
       tdStaff.className = 'staff-row-cell';
       tdStaff.innerHTML = `
         <div class="staff-profile-card">
+          <span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span>
           <span class="staff-name" title="${escapeHtml(staff.name)} (${escapeHtml(staff.role)})">${escapeHtml(staff.name)}</span>${roleInitialHtml}
         </div>
       `;
@@ -1539,6 +1704,7 @@ function saveState() {
 
       elTableBody.appendChild(tr);
     });
+    attachStaffDragReorder(elTableBody, 'tr[data-staff-id]', '.staff-drag-handle');
 
     // 3. Table Footer (Daily Active Staff Headcount)
     elTableFooter.innerHTML = `<th class="col-staff">出勤</th>`;
@@ -1584,7 +1750,7 @@ function saveState() {
 
   function renderShiftLegend() {
     if (!elLegend) return;
-    elLegend.innerHTML = '<span class="legend-title">班別對照表：</span>';
+    elLegend.innerHTML = '';
 
     state.shifts.forEach(shift => {
       const chip = document.createElement('div');
@@ -1649,6 +1815,7 @@ function saveState() {
     elStatsTableBody.innerHTML = '';
     state.staff.forEach(staff => {
       const tr = document.createElement('tr');
+      tr.dataset.staffId = staff.id;
 
       // 姓名欄（固定不滑動、顯示職稱第一個字）
       const roleInitial = staff.role ? staff.role.trim().slice(0, 1) : '';
@@ -1657,6 +1824,7 @@ function saveState() {
       tdStaff.className = 'staff-row-cell';
       tdStaff.innerHTML = `
         <div class="staff-info-compact" title="${escapeHtml(staff.name)} (${escapeHtml(staff.role)})">
+          <span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span>
           <div class="staff-color-dot" style="background:${staff.color};"></div>
           <span class="staff-name-text">${escapeHtml(staff.name)}</span>${roleInitialHtml}
         </div>
@@ -1698,6 +1866,7 @@ function saveState() {
 
       elStatsTableBody.appendChild(tr);
     });
+    attachStaffDragReorder(elStatsTableBody, 'tr[data-staff-id]', '.staff-drag-handle');
   }
 
   function openShiftDateDetailsModal(staff, shift, matchingDates) {
@@ -2226,8 +2395,8 @@ function saveState() {
       const roleInitialHtml = roleInitial ? `<span class="staff-role-initial">${escapeHtml(roleInitial)}</span>` : '';
 
       html += `
-        <tr>
-          <td><b>${escapeHtml(staff.name)}</b>${roleInitialHtml}</td>
+        <tr data-staff-id="${staff.id}">
+          <td><span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span> <b>${escapeHtml(staff.name)}</b>${roleInitialHtml}</td>
           <td>${allowedDisplay}</td>
           <td>${breakdown.normalHours}h</td>
           <td style="color:#f59e0b;font-weight:700;">${breakdown.otHours > 0 ? `+${breakdown.otHours}h` : '0h'}</td>
@@ -2289,6 +2458,7 @@ function saveState() {
         }
       });
     });
+    attachStaffDragReorder(content.querySelector('tbody'), 'tr[data-staff-id]', '.staff-drag-handle', openHoursModal);
   }
 
   // ==========================================================================
@@ -2360,8 +2530,8 @@ function saveState() {
       const roleInitialHtml = roleInitial ? `<span class="staff-role-initial">${escapeHtml(roleInitial)}</span>` : '';
 
       html += `
-        <tr>
-          <td><b>${escapeHtml(staff.name)}</b>${roleInitialHtml}</td>
+        <tr data-staff-id="${staff.id}">
+          <td><span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span> <b>${escapeHtml(staff.name)}</b>${roleInitialHtml}</td>
           <td>NT$ ${staff.wage}</td>
           <td>${breakdown.normalHours}h</td>
           <td>NT$ ${normalPay.toLocaleString()}</td>
@@ -2411,6 +2581,7 @@ function saveState() {
         }
       });
     }
+    attachStaffDragReorder(content.querySelector('tbody'), 'tr[data-staff-id]', '.staff-drag-handle', renderCostModalUI);
   }
 
   // ==========================================================================
@@ -2471,8 +2642,8 @@ function saveState() {
       const roleInitialHtml = roleInitial ? `<span class="staff-role-initial">${escapeHtml(roleInitial)}</span>` : '';
 
       html += `
-        <tr>
-          <td><b>${escapeHtml(staff.name)}</b>${roleInitialHtml}</td>
+        <tr data-staff-id="${staff.id}">
+          <td><span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span> <b>${escapeHtml(staff.name)}</b>${roleInitialHtml}</td>
           <td>
             <input type="number" class="leave-quota-input" data-staff-id="${staff.id}" value="${quota !== null ? quota : ''}" placeholder="輸入天數" min="0" max="31">
           </td>
@@ -2516,6 +2687,7 @@ function saveState() {
         }
       });
     });
+    attachStaffDragReorder(content.querySelector('tbody'), 'tr[data-staff-id]', '.staff-drag-handle', renderLeavesModalUI);
   }
 
   // ==========================================================================
@@ -3405,12 +3577,14 @@ function saveState() {
     state.staff.forEach(staff => {
       const item = document.createElement('div');
       item.className = 'entity-item';
+      item.dataset.staffId = staff.id;
 
       const offMap = { 'none': '無偏好', '0': '週日', '1': '週一', '2': '週二', '3': '週三', '4': '週四', '5': '週五', '6': '週六' };
       const offText = offMap[staff.offPref] || '無偏好';
 
       item.innerHTML = `
         <div style="display:flex;align-items:center;gap:0.75rem;">
+          <span class="staff-drag-handle" title="上下拖曳調整人員順序">⋮⋮</span>
           <div class="staff-avatar" style="background:${staff.color};width:34px;height:34px;font-size:0.85rem;">
             ${staff.name.slice(0, 1)}
           </div>
@@ -3455,6 +3629,7 @@ function saveState() {
 
       listEl.appendChild(item);
     });
+    attachStaffDragReorder(listEl, '.entity-item', '.staff-drag-handle', renderStaffModalList);
   }
 
   function startEditStaff(staff) {
@@ -3481,6 +3656,17 @@ function saveState() {
     if (btnSave) btnSave.textContent = '💾 儲存修改';
     if (btnCancel) btnCancel.style.display = 'inline-block';
 
+    const panelEl = document.getElementById('staff-form-panel');
+    if (panelEl) {
+      panelEl.style.display = 'block';
+      panelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    const toggleBtn = document.getElementById('btn-toggle-add-staff');
+    if (toggleBtn) {
+      toggleBtn.textContent = '收合／取消';
+      toggleBtn.classList.remove('btn-primary');
+      toggleBtn.classList.add('btn-secondary');
+    }
     if (nameEl) nameEl.focus();
   }
 
@@ -3492,6 +3678,8 @@ function saveState() {
     const titleEl = document.getElementById('staff-form-title');
     const btnSave = document.getElementById('btn-save-staff');
     const btnCancel = document.getElementById('btn-cancel-edit-staff');
+    const panelEl = document.getElementById('staff-form-panel');
+    const toggleBtn = document.getElementById('btn-toggle-add-staff');
 
     if (editIdEl) editIdEl.value = '';
     if (nameEl) nameEl.value = '';
@@ -3500,6 +3688,12 @@ function saveState() {
     if (titleEl) titleEl.textContent = '👤 新增員工同仁';
     if (btnSave) btnSave.textContent = '＋ 加入同仁';
     if (btnCancel) btnCancel.style.display = 'none';
+    if (panelEl) panelEl.style.display = 'none';
+    if (toggleBtn) {
+      toggleBtn.textContent = '＋ 新增同仁';
+      toggleBtn.classList.remove('btn-secondary');
+      toggleBtn.classList.add('btn-primary');
+    }
   }
 
   function renderRolesManagementUI() {
@@ -3565,12 +3759,14 @@ function saveState() {
     state.shifts.forEach(shift => {
       const item = document.createElement('div');
       item.className = 'entity-item';
+      item.dataset.shiftId = shift.id;
 
       const leaveTag = shift.isLeave ? '<span style="font-size:0.7rem;background:rgba(245,158,11,0.2);color:#f59e0b;padding:1px 5px;border-radius:4px;margin-left:4px;">假別</span>' : '';
       const bgDisplay = shift.bgTransparent ? '透明' : shift.color;
 
       item.innerHTML = `
         <div style="display:flex;align-items:center;gap:0.6rem;flex:1;min-width:0;">
+          <span class="staff-drag-handle" title="上下拖曳調整班別順序">⋮⋮</span>
           <div style="width:16px;height:16px;border-radius:4px;background:${shift.bgTransparent ? 'transparent' : shift.color};box-shadow:${shift.bgTransparent ? 'none' : '0 0 4px ' + shift.color + '80'};border:1px solid ${shift.color};flex-shrink:0;"></div>
           <div style="min-width:0;flex:1;word-break:break-word;">
             <div style="font-weight:700;font-size:0.88rem;color:var(--text-primary);display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
@@ -3598,7 +3794,6 @@ function saveState() {
       const editBtn = item.querySelector('.btn-edit-shift');
       if (editBtn) {
         editBtn.addEventListener('click', () => {
-          const nameEl = document.getElementById('shift-name');
           const codeEl = document.getElementById('shift-code');
           const enCodeEl = document.getElementById('shift-en-code');
           const textColorEl = document.getElementById('shift-text-color');
@@ -3611,8 +3806,7 @@ function saveState() {
           const isLeaveEl = document.getElementById('shift-is-leave');
           const saveBtn = document.getElementById('btn-save-shift');
 
-          if (nameEl) { nameEl.value = shift.name; nameEl.disabled = false; }
-          if (codeEl) { codeEl.value = shift.code; codeEl.disabled = false; }
+          if (codeEl) { codeEl.value = shift.name || shift.code; codeEl.disabled = false; }
           if (enCodeEl) { enCodeEl.value = shift.enCode || shift.code; enCodeEl.disabled = false; }
           if (textColorEl) textColorEl.value = shift.textColor || '#ffffff';
           if (colorEl) colorEl.value = shift.color;
@@ -3647,10 +3841,20 @@ function saveState() {
           // Mark form as editing this shift
           const form = document.getElementById('form-add-shift');
           if (form) form.dataset.editId = shift.id;
-          if (saveBtn) saveBtn.textContent = '更新班別';
-
-          // Scroll form into view
-          if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (saveBtn) saveBtn.textContent = '💾 儲存修改';
+          const shiftFormTitle = document.getElementById('shift-form-title');
+          if (shiftFormTitle) shiftFormTitle.textContent = `✏️ 編輯班別：${shift.name}`;
+          const shiftPanel = document.getElementById('shift-form-panel');
+          if (shiftPanel) {
+            shiftPanel.style.display = 'block';
+            shiftPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+          const toggleShiftBtn = document.getElementById('btn-toggle-add-shift');
+          if (toggleShiftBtn) {
+            toggleShiftBtn.textContent = '收合／取消';
+            toggleShiftBtn.classList.remove('btn-primary');
+            toggleShiftBtn.classList.add('btn-secondary');
+          }
         });
       }
 
@@ -3679,10 +3883,155 @@ function saveState() {
 
       listEl.appendChild(item);
     });
+    attachShiftDragReorder(listEl);
+  }
+
+  function attachShiftDragReorder(container) {
+    if (!container || container.dataset.shiftDragBound === '1') return;
+    container.dataset.shiftDragBound = '1';
+
+    container.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.staff-drag-handle');
+      if (!handle || !container.contains(handle)) return;
+      const draggedItem = handle.closest('.entity-item[data-shift-id]');
+      if (!draggedItem || !container.contains(draggedItem)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      if (navigator.vibrate) navigator.vibrate(10);
+
+      let lastPointerY = e.clientY;
+      let offsetY = 0;
+      draggedItem.classList.add('is-dragging-staff');
+      draggedItem.style.transform = 'translate3d(0, 0, 0) scale(1.02)';
+      try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+
+      const moveHandler = (moveEvent) => {
+        const clientY = moveEvent.clientY;
+        offsetY += clientY - lastPointerY;
+        lastPointerY = clientY;
+        draggedItem.style.transform = `translate3d(0, ${offsetY}px, 0) scale(1.02)`;
+
+        const siblings = Array.from(container.querySelectorAll('.entity-item[data-shift-id]'));
+        for (const sibling of siblings) {
+          if (sibling === draggedItem) continue;
+          const rect = sibling.getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          const draggedIdx = siblings.indexOf(draggedItem);
+          const siblingIdx = siblings.indexOf(sibling);
+          if ((draggedIdx < siblingIdx && clientY > midY) || (draggedIdx > siblingIdx && clientY < midY)) {
+            const prevRect = sibling.getBoundingClientRect();
+            const prevDraggedRect = draggedItem.getBoundingClientRect();
+            if (draggedIdx < siblingIdx) {
+              container.insertBefore(draggedItem, sibling.nextSibling);
+            } else {
+              container.insertBefore(draggedItem, sibling);
+            }
+            const newDraggedRect = draggedItem.getBoundingClientRect();
+            offsetY += prevDraggedRect.top - newDraggedRect.top;
+            draggedItem.style.transform = `translate3d(0, ${offsetY}px, 0) scale(1.02)`;
+
+            const newRect = sibling.getBoundingClientRect();
+            const dy = prevRect.top - newRect.top;
+            if (dy !== 0) {
+              sibling.style.transition = 'none';
+              sibling.style.transform = `translate3d(0, ${dy}px, 0)`;
+              void sibling.offsetWidth;
+              sibling.style.transition = 'transform 0.18s cubic-bezier(0.2, 0, 0, 1)';
+              sibling.style.transform = 'translate3d(0, 0, 0)';
+            }
+            if (navigator.vibrate) navigator.vibrate(6);
+            break;
+          }
+        }
+      };
+
+      const endHandler = () => {
+        draggedItem.classList.remove('is-dragging-staff');
+        draggedItem.style.transition = 'transform 0.18s cubic-bezier(0.2, 0, 0, 1)';
+        draggedItem.style.transform = 'translate3d(0, 0, 0) scale(1)';
+        setTimeout(() => {
+          draggedItem.style.transition = '';
+          draggedItem.style.transform = '';
+          container.querySelectorAll('.entity-item[data-shift-id]').forEach(el => {
+            el.style.transition = '';
+            el.style.transform = '';
+          });
+        }, 200);
+
+        document.removeEventListener('pointermove', moveHandler);
+        document.removeEventListener('pointerup', endHandler);
+        document.removeEventListener('pointercancel', endHandler);
+
+        const newIds = Array.from(container.querySelectorAll('.entity-item[data-shift-id]'))
+          .map(el => el.dataset.shiftId)
+          .filter(Boolean);
+        if (newIds.length === state.shifts.length) {
+          const shiftMap = new Map(state.shifts.map(s => [s.id, s]));
+          const reordered = newIds.map(id => shiftMap.get(id)).filter(Boolean);
+          if (reordered.length === state.shifts.length && reordered.some((s, idx) => s.id !== state.shifts[idx].id)) {
+            state.shifts = reordered;
+            saveState();
+            renderAll();
+            renderShiftsModalList();
+            showToast('已更新班別排列順序', 'success');
+          }
+        }
+      };
+
+      document.addEventListener('pointermove', moveHandler);
+      document.addEventListener('pointerup', endHandler);
+      document.addEventListener('pointercancel', endHandler);
+    });
   }
 
 // ==========================================================================
-// Fully Tailored Two-Tier EXCEL Exporter (完整支援 31 天與雙段式對齊)
+// Taiwan National Holidays Lookup (國定假日對照表，用於 Excel 鵝黃色標記)
+// ==========================================================================
+function getTaiwanHolidayName(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const ymd = `${y}-${m}-${day}`;
+  const md = `${m}-${day}`;
+
+  const exactHolidays = {
+    // 2025
+    '2025-01-25': '春節', '2025-01-26': '春節', '2025-01-27': '小年夜',
+    '2025-01-28': '除夕', '2025-01-29': '初一', '2025-01-30': '初二', '2025-01-31': '初三',
+    '2025-02-01': '初四', '2025-02-02': '初五',
+    '2025-04-03': '補假', '2025-05-30': '補假', '2025-05-31': '端午節',
+    '2025-10-06': '中秋節',
+    // 2026
+    '2026-02-14': '春節', '2026-02-15': '小年夜', '2026-02-16': '除夕',
+    '2026-02-17': '初一', '2026-02-18': '初二', '2026-02-19': '初三',
+    '2026-02-20': '初四', '2026-02-21': '初五', '2026-02-22': '初六',
+    '2026-02-27': '補假', '2026-04-03': '補假', '2026-04-06': '補假',
+    '2026-06-19': '端午節', '2026-09-25': '中秋節',
+    '2026-10-09': '補假', '2026-10-26': '補假',
+    // 2027
+    '2027-02-05': '除夕', '2027-02-06': '初一', '2027-02-07': '初二',
+    '2027-02-08': '初三', '2027-02-09': '初四', '2027-02-10': '初五',
+    '2027-06-09': '端午節', '2027-09-15': '中秋節'
+  };
+  if (exactHolidays[ymd]) return exactHolidays[ymd];
+
+  const fixedHolidays = {
+    '01-01': '元旦',
+    '02-28': '228',
+    '04-04': '兒童節',
+    '04-05': '清明節',
+    '05-01': '勞動節',
+    '09-28': '教師節',
+    '10-10': '國慶日',
+    '10-25': '光復節',
+    '12-25': '行憲日'
+  };
+  return fixedHolidays[md] || '';
+}
+
+// ==========================================================================
+// Fully Tailored Two-Tier EXCEL Exporter (如圖格式 + 國定假日鵝黃色 + 下方班別表)
 // ==========================================================================
 function doExportCustomExcel() {
   const year = state.periodStart.getFullYear();
@@ -3694,69 +4043,47 @@ function doExportCustomExcel() {
     return;
   }
 
-  // 讀取 Modal 裡的設定
-  const langOpt = document.getElementById('excel-lang') ? document.getElementById('excel-lang').value : 'zh';
-  const showColor = document.getElementById('excel-show-color') ? document.getElementById('excel-show-color').checked : false;
-  const staffFormat = document.getElementById('excel-staff-format') ? document.getElementById('excel-staff-format').value : 'name-only';
-  const dateFormat = document.getElementById('excel-date-format') ? document.getElementById('excel-date-format').value : 'num';
-  const weekFormat = document.getElementById('excel-week-format') ? document.getElementById('excel-week-format').value : 'full';
+  const langOpt = 'en';
+  const showColor = false;
+  const staffFormat = 'name-only';
+  const dateFormat = 'slash';
+  const weekFormat = 'char';
 
-  const titleTopInput = document.getElementById('excel-title-top') ? document.getElementById('excel-title-top').value.trim() : '';
-  const titleBottomInput = document.getElementById('excel-title-bottom') ? document.getElementById('excel-title-bottom').value.trim() : '';
+  const titleTopInput = '';
+  const titleBottomInput = '';
 
-  const headerA2 = document.getElementById('excel-header-a2') ? document.getElementById('excel-header-a2').value : '員工 \\ 日期';
-  const headerA3 = document.getElementById('excel-header-a3') ? document.getElementById('excel-header-a3').value : '星期';
-  const headerA13 = document.getElementById('excel-header-a13') ? document.getElementById('excel-header-a13').value : '員工 \\ 日期';
-  const headerA14 = document.getElementById('excel-header-a14') ? document.getElementById('excel-header-a14').value : '星期';
+  const headerA2 = '';
+  const headerA3 = '';
+  const headerA13 = '';
+  const headerA14 = '';
 
-  // 輔助函式：日期格式
   function getDayLabel(d) {
     const dayNum = d.getDate();
     const m = d.getMonth() + 1;
     if (dateFormat === 'mmdd') {
-      const mm = String(m).padStart(2, '0');
-      const dd = String(dayNum).padStart(2, '0');
-      return `${mm}${dd}`;
-    } else if (dateFormat === 'slash') {
-      return `${m}/${dayNum}`;
+      return `${String(m).padStart(2, '0')}${String(dayNum).padStart(2, '0')}`;
+    } else if (dateFormat === 'num') {
+      return `${dayNum}號`;
     }
-    return `${dayNum}號`;
+    return `${m}/${dayNum}`;
   }
 
-  // 輔助函式：星期格式
   function getWeekLabel(d) {
     const idx = d.getDay();
+    if (weekFormat === 'full') return DAY_NAMES_FULL_ZH[idx];
     if (weekFormat === 'short') return DAY_NAMES_ZH[idx];
-    if (weekFormat === 'char') return DAY_NAMES_SHORT_ZH[idx];
-    return DAY_NAMES_FULL_ZH[idx];
+    return DAY_NAMES_SHORT_ZH[idx];
   }
 
-  // 輔助函式：員工名稱格式
   function getStaffLabel(staff) {
-    if (staffFormat === 'name-role') {
-      return `${staff.name} (${staff.role})`;
-    }
-    return staff.name;
+    return staffFormat === 'name-role' ? `${staff.name} (${staff.role})` : staff.name;
   }
 
-  const titleCss = showColor
-    ? 'background-color: #312e81; color: #ffffff; font-weight: bold; font-size: 13pt; height: 36px;'
-    : 'background-color: transparent; color: #000000; font-weight: bold; font-size: 13pt; height: 36px;';
-  const dateCss = showColor
-    ? 'background-color: #4338ca; color: #ffffff; font-weight: bold;'
-    : 'background-color: transparent; color: #000000; font-weight: bold;';
-  const weekCss = showColor
-    ? 'background-color: #e0e7ff; color: #1e1b4b; font-weight: bold;'
-    : 'background-color: transparent; color: #000000; font-weight: bold;';
-  const staffColCss = showColor
-    ? 'background-color: #f8fafc; font-weight: bold; text-align: left; padding-left: 10px;'
-    : 'background-color: transparent; color: #000000; font-weight: bold; text-align: left; padding-left: 10px;';
-  const emptyRowCss = showColor
-    ? 'border: 0.5pt solid #cccccc; height: 24px; background-color: #ffffff;'
-    : 'border: 0.5pt solid #cccccc; height: 24px; background-color: transparent;';
-  const emptySepCss = showColor
-    ? 'border: none; height: 26px; background-color: #ffffff;'
-    : 'border: none; height: 26px; background-color: transparent;';
+  const GOOSE_YELLOW = '#fef9c3';
+  const isHolidayOrWeekend = (d) => {
+    const dow = d.getDay();
+    return dow === 0 || dow === 6 || !!getTaiwanHolidayName(d);
+  };
 
   let html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
 <head>
@@ -3766,7 +4093,7 @@ function doExportCustomExcel() {
     <x:ExcelWorkbook>
       <x:ExcelWorksheets>
         <x:ExcelWorksheet>
-          <x:Name>${year}年${month + 1}月排班總表</x:Name>
+          <x:Name>${year}年${month + 1}月班表</x:Name>
           <x:WorksheetOptions>
             <x:DisplayGridlines/>
           </x:WorksheetOptions>
@@ -3777,157 +4104,436 @@ function doExportCustomExcel() {
   <![endif]-->
   <style>
     body { font-family: "Microsoft JhengHei", "Noto Sans TC", Arial, sans-serif; }
-    table { border-collapse: collapse; width: 100%; }
-    th, td { border: 0.5pt solid #999999; text-align: center; vertical-align: middle; padding: 6px 4px; font-size: 11pt; }
-    .title-row { ${titleCss} }
-    .header-date { ${dateCss} }
-    .header-week { ${weekCss} }
-    .staff-name-col { ${staffColCss} }
-    .weekend { color: #dc2626; font-weight: bold; }
-    .shift-cell { font-size: 10pt; font-weight: 600; background-color: transparent; }
-    .empty-row-cell { ${emptyRowCss} }
-    .empty-separator { ${emptySepCss} }
+    table { border-collapse: collapse; }
+    th, td { border: 0.5pt solid #000000; text-align: center; vertical-align: middle; padding: 4px 5px; font-size: 11pt; }
+    .no-border { border: none !important; }
+    .holiday-row-cell { border: none !important; font-size: 10pt; font-weight: bold; color: #000000; height: 22px; }
+    .header-date { font-weight: bold; background-color: #ffffff; color: #000000; }
+    .header-week { font-weight: bold; background-color: #ffffff; color: #000000; }
+    .staff-name-col { font-weight: bold; text-align: center; background-color: #ffffff; color: #000000; white-space: nowrap; }
+    .shift-cell { font-size: 11pt; font-weight: bold; }
+    .legend-code { font-weight: bold; background-color: #ffffff; color: #000000; }
+    .legend-time { font-size: 10pt; background-color: #ffffff; color: #000000; white-space: nowrap; }
   </style>
 </head>
 <body>
 <table>`;
 
-  // ========================================================================
-  // 【上半月】 (1 ~ 15 號) [共 16 欄：A欄 + 15天]
-  // ========================================================================
-  if (titleTopInput) {
-    html += `<tr><th colspan="16" class="title-row">${escapeHtml(titleTopInput)}</th></tr>`;
-  } else {
-    html += `<tr>`;
-    for (let c = 0; c < 16; c++) html += `<td class="empty-row-cell"></td>`;
-    html += `</tr>`;
-  }
+  const renderHalfMonth = (startDay, endDay, customTitle, colAHeaderDate, colAHeaderWeek) => {
+    const colCount = (endDay - startDay + 1) + 1;
 
-  // 日期列 (A2 ~ P2)
-  html += `<tr><th class="header-date">${escapeHtml(headerA2)}</th>`;
-  for (let day = 1; day <= 15; day++) {
-    const d = new Date(year, month, day);
-    html += `<th class="header-date">${getDayLabel(d)}</th>`;
-  }
-  html += `</tr>`;
-
-  // 星期列 (A3 ~ P3)
-  html += `<tr><th class="header-week">${escapeHtml(headerA3)}</th>`;
-  for (let day = 1; day <= 15; day++) {
-    const d = new Date(year, month, day);
-    const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-    html += `<th class="header-week ${isWeekend ? 'weekend' : ''}">${getWeekLabel(d)}</th>`;
-  }
-  html += `</tr>`;
-
-  // 上半月員工排班資料
-  state.staff.forEach(staff => {
-    html += `<tr><td class="staff-name-col">${escapeHtml(getStaffLabel(staff))}</td>`;
-    for (let day = 1; day <= 15; day++) {
-      const d = new Date(year, month, day);
-      const dateIso = formatDateIso(d);
-      const entry = getScheduleEntry(staff.id, dateIso);
-      const shift = entry && entry.shiftId ? state.shifts.find(s => s.id === entry.shiftId) : null;
-
-      if (shift) {
-        const shiftText = langOpt === 'en'
-          ? (shift.enCode || shift.code || shift.name)
-          : `${shift.name} [${shift.code}]`;
-        const otText = entry.otHours > 0 ? ` (+${entry.otHours}h)` : '';
-
-        let bgStyle = showColor ? '' : 'background-color:transparent;';
-        if (showColor) {
-          const isOff = shift.isLeave || shift.hours === 0;
-          bgStyle = isOff
-            ? 'background-color:#f1f5f9;color:#64748b;'
-            : `background-color:${shift.color}25;color:${shift.color};font-weight:bold;`;
-        }
-        html += `<td class="shift-cell" style="${bgStyle}">${escapeHtml(shiftText + otText)}</td>`;
-      } else {
-        html += `<td class="shift-cell" style="background-color:transparent;color:#94a3b8;">-</td>`;
+    // 1. 標題 / 國定假日列
+    if (customTitle) {
+      html += `<tr><th colspan="${colCount}" style="border:none;font-weight:bold;font-size:13pt;height:28px;">${escapeHtml(customTitle)}</th></tr>`;
+    } else {
+      html += `<tr><td class="holiday-row-cell"></td>`;
+      for (let day = startDay; day <= endDay; day++) {
+        const d = new Date(year, month, day);
+        const hName = getTaiwanHolidayName(d);
+        html += `<td class="holiday-row-cell">${escapeHtml(hName)}</td>`;
       }
+      html += `</tr>`;
+    }
+
+    // 2. 日期列
+    html += `<tr><th class="header-date">${escapeHtml(colAHeaderDate)}</th>`;
+    for (let day = startDay; day <= endDay; day++) {
+      const d = new Date(year, month, day);
+      html += `<th class="header-date">${getDayLabel(d)}</th>`;
     }
     html += `</tr>`;
-  });
 
-  // ========================================================================
-  // 【12:12 空格間隔列】
-  // ========================================================================
-  html += `<tr><td colspan="16" class="empty-separator"></td></tr>`;
-
-  // ========================================================================
-  // 【下半月】 (16 ~ 月底)
-  // ========================================================================
-  if (titleBottomInput) {
-    html += `<tr><th colspan="16" class="title-row">${escapeHtml(titleBottomInput)}</th></tr>`;
-  } else {
-    html += `<tr>`;
-    for (let c = 0; c < 16; c++) html += `<td class="empty-row-cell"></td>`;
-    html += `</tr>`;
-  }
-
-  // 下半月日期列 (16 ~ 月底)
-  html += `<tr><th class="header-date">${escapeHtml(headerA13)}</th>`;
-  for (let day = 16; day <= daysInMonth; day++) {
-    const d = new Date(year, month, day);
-    html += `<th class="header-date">${getDayLabel(d)}</th>`;
-  }
-  html += `</tr>`;
-
-  // 下半月星期列
-  html += `<tr><th class="header-week">${escapeHtml(headerA14)}</th>`;
-  for (let day = 16; day <= daysInMonth; day++) {
-    const d = new Date(year, month, day);
-    const isWeekend = d.getDay() === 0 || d.getDay() === 6;
-    html += `<th class="header-week ${isWeekend ? 'weekend' : ''}">${getWeekLabel(d)}</th>`;
-  }
-  html += `</tr>`;
-
-  // 下半月員工排班資料
-  state.staff.forEach(staff => {
-    html += `<tr><td class="staff-name-col">${escapeHtml(getStaffLabel(staff))}</td>`;
-    for (let day = 16; day <= daysInMonth; day++) {
+    // 3. 星期列 (六、日與國定假日標記鵝黃色)
+    html += `<tr><th class="header-week">${escapeHtml(colAHeaderWeek)}</th>`;
+    for (let day = startDay; day <= endDay; day++) {
       const d = new Date(year, month, day);
-      const dateIso = formatDateIso(d);
-      const entry = getScheduleEntry(staff.id, dateIso);
-      const shift = entry && entry.shiftId ? state.shifts.find(s => s.id === entry.shiftId) : null;
-
-      if (shift) {
-        const shiftText = langOpt === 'en'
-          ? (shift.enCode || shift.code || shift.name)
-          : `${shift.name} [${shift.code}]`;
-        const otText = entry.otHours > 0 ? ` (+${entry.otHours}h)` : '';
-
-        let bgStyle = showColor ? '' : 'background-color:transparent;';
-        if (showColor) {
-          const isOff = shift.isLeave || shift.hours === 0;
-          bgStyle = isOff
-            ? 'background-color:#f1f5f9;color:#64748b;'
-            : `background-color:${shift.color}25;color:${shift.color};font-weight:bold;`;
-        }
-        html += `<td class="shift-cell" style="${bgStyle}">${escapeHtml(shiftText + otText)}</td>`;
-      } else {
-        html += `<td class="shift-cell" style="background-color:transparent;color:#94a3b8;">-</td>`;
-      }
+      const bg = isHolidayOrWeekend(d) ? `background-color:${GOOSE_YELLOW};` : 'background-color:#ffffff;';
+      html += `<th class="header-week" style="${bg}">${getWeekLabel(d)}</th>`;
     }
     html += `</tr>`;
-  });
+
+    // 4. 員工排班資料列
+    state.staff.forEach(staff => {
+      html += `<tr><td class="staff-name-col">${escapeHtml(getStaffLabel(staff))}</td>`;
+      for (let day = startDay; day <= endDay; day++) {
+        const d = new Date(year, month, day);
+        const dateIso = formatDateIso(d);
+        const entry = getScheduleEntry(staff.id, dateIso);
+        const shift = entry && entry.shiftId ? state.shifts.find(s => s.id === entry.shiftId) : null;
+        const holidayBg = isHolidayOrWeekend(d) ? GOOSE_YELLOW : '#ffffff';
+
+        if (shift) {
+          const shiftText = langOpt === 'en'
+            ? (shift.enCode || shift.code || shift.name)
+            : `${shift.name} [${shift.code}]`;
+          const otText = entry.otHours > 0 ? ` (+${entry.otHours}h)` : '';
+          const pStyle = getShiftPillStyle(shift);
+          const textColor = shift.textColor || pStyle.color || '#000000';
+          const cellBg = showColor ? pStyle.bg : holidayBg;
+          html += `<td class="shift-cell" style="background-color:${cellBg};color:${textColor};">${escapeHtml(shiftText + otText)}</td>`;
+        } else {
+          html += `<td class="shift-cell" style="background-color:${holidayBg};color:#94a3b8;"></td>`;
+        }
+      }
+      html += `</tr>`;
+    });
+  };
+
+  // 上半月 (1 ~ 15 號)
+  renderHalfMonth(1, 15, titleTopInput, headerA2, headerA3);
+
+  // 間隔列
+  html += `<tr><td colspan="16" class="no-border" style="height:18px;"></td></tr>`;
+
+  // 下半月 (16 ~ 月底)
+  renderHalfMonth(16, daysInMonth, titleBottomInput, headerA13, headerA14);
+
+  // 下方班別對照表 (2 列對照，如圖所示)
+  const workShifts = state.shifts.filter(s => !s.isLeave && s.hours > 0);
+  const leaveShifts = state.shifts.filter(s => s.isLeave || s.hours === 0);
+  const pairCols = Math.ceil(workShifts.length / 2);
+
+  if (workShifts.length > 0 || leaveShifts.length > 0) {
+    for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
+      html += `<tr>`;
+      for (let colIdx = 0; colIdx < pairCols; colIdx++) {
+        const sh = workShifts[colIdx * 2 + rowIdx];
+        if (sh) {
+          const codeLabel = langOpt === 'en' ? (sh.enCode || sh.code || sh.name) : `${sh.name}[${sh.code}]`;
+          const timeLabel = (sh.start && sh.end && sh.start !== '-') ? `${sh.start}~${sh.end}` : '';
+          html += `<td class="legend-code" style="color:${sh.textColor || '#000000'};">${escapeHtml(codeLabel)}</td>`;
+          html += `<td class="legend-time">${escapeHtml(timeLabel)}</td>`;
+        } else {
+          html += `<td class="legend-code"></td><td class="legend-time"></td>`;
+        }
+      }
+      if (rowIdx === 0 && leaveShifts.length > 0) {
+        const leaveHtml = leaveShifts.map(ls =>
+          `<div style="color:${ls.textColor || '#ef4444'};font-weight:bold;">${escapeHtml(ls.name)}</div>`
+        ).join('');
+        html += `<td colspan="2" rowspan="1" style="background-color:#ffffff;">${leaveHtml}</td>`;
+      }
+      html += `</tr>`;
+    }
+  }
 
   html += `</table></body></html>`;
 
-  // 觸發前端下載檔案
   const blob = new Blob(['\uFEFF', html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `排班總表_${year}年${month + 1}月份.xls`;
+  a.download = `${year}年${month + 1}月班表.xls`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 
   if (elExcelModal) elExcelModal.classList.remove('open');
-  showToast(`📊 已成功匯出自訂雙段式 EXCEL 檔案 (${year}年${month + 1}月)！`, 'success');
+  showToast(`📊 已匯出「${year}年${month + 1}月班表.xls」！`, 'success');
+}
+
+// ==========================================================================
+// Native .xlsx (ZIP + XML) Parser (無需外部套件即可解析 .xlsx)
+// ==========================================================================
+async function parseXlsxFileToRows(file) {
+  const buffer = await file.arrayBuffer();
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+
+  // Locate End of Central Directory (EOCD: 0x06054b50)
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) throw new Error('無效的 XLSX 壓縮格式');
+
+  const cdCount = view.getUint16(eocdOffset + 10, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder('utf-8');
+
+  const entries = {};
+  let ptr = cdOffset;
+  for (let i = 0; i < cdCount; i++) {
+    if (view.getUint32(ptr, true) !== 0x02014b50) break;
+    const method = view.getUint16(ptr + 10, true);
+    const compSize = view.getUint32(ptr + 20, true);
+    const nameLen = view.getUint16(ptr + 28, true);
+    const extraLen = view.getUint16(ptr + 30, true);
+    const commentLen = view.getUint16(ptr + 32, true);
+    const localHeaderOffset = view.getUint32(ptr + 42, true);
+    const name = decoder.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+    entries[name] = { method, compSize, localHeaderOffset };
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+
+  const readEntryText = async (entryName) => {
+    const entry = entries[entryName];
+    if (!entry) return null;
+    const lh = entry.localHeaderOffset;
+    const lhNameLen = view.getUint16(lh + 26, true);
+    const lhExtraLen = view.getUint16(lh + 28, true);
+    const dataStart = lh + 30 + lhNameLen + lhExtraLen;
+    const compBytes = bytes.subarray(dataStart, dataStart + entry.compSize);
+
+    if (entry.method === 0) {
+      return decoder.decode(compBytes);
+    } else if (entry.method === 8) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('目前瀏覽器不支援原生 XLSX 解壓縮');
+      }
+      const stream = new Blob([compBytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      const decompressedBuf = await new Response(stream).arrayBuffer();
+      return decoder.decode(decompressedBuf);
+    }
+    throw new Error(`不支援的壓縮方式 (${entry.method})`);
+  };
+
+  // Parse sharedStrings.xml
+  const sharedStrings = [];
+  const ssXml = await readEntryText('xl/sharedStrings.xml');
+  if (ssXml) {
+    const ssDoc = new DOMParser().parseFromString(ssXml, 'application/xml');
+    const siList = ssDoc.getElementsByTagName('si');
+    for (let i = 0; i < siList.length; i++) {
+      const tNodes = siList[i].getElementsByTagName('t');
+      let text = '';
+      for (let j = 0; j < tNodes.length; j++) {
+        text += tNodes[j].textContent || '';
+      }
+      sharedStrings.push(text);
+    }
+  }
+
+  // Find first worksheet
+  const sheetName = Object.keys(entries)
+    .filter(n => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n))
+    .sort()[0];
+  if (!sheetName) throw new Error('找不到工作表資料');
+
+  const sheetXml = await readEntryText(sheetName);
+  const sheetDoc = new DOMParser().parseFromString(sheetXml, 'application/xml');
+
+  const colRefToIndex = (ref) => {
+    const letters = (ref || '').replace(/\d+/g, '').toUpperCase();
+    let idx = 0;
+    for (let i = 0; i < letters.length; i++) {
+      idx = idx * 26 + (letters.charCodeAt(i) - 64);
+    }
+    return Math.max(0, idx - 1);
+  };
+
+  const rows = [];
+  const rowNodes = sheetDoc.getElementsByTagName('row');
+  for (let r = 0; r < rowNodes.length; r++) {
+    const rowCells = [];
+    const cNodes = rowNodes[r].getElementsByTagName('c');
+    for (let c = 0; c < cNodes.length; c++) {
+      const cellEl = cNodes[c];
+      const ref = cellEl.getAttribute('r') || '';
+      const colIdx = ref ? colRefToIndex(ref) : c;
+      const type = cellEl.getAttribute('t') || '';
+
+      let val = '';
+      if (type === 's') {
+        const vNode = cellEl.getElementsByTagName('v')[0];
+        const ssIdx = vNode ? parseInt(vNode.textContent, 10) : -1;
+        val = ssIdx >= 0 && sharedStrings[ssIdx] !== undefined ? sharedStrings[ssIdx] : '';
+      } else if (type === 'inlineStr') {
+        const isNode = cellEl.getElementsByTagName('is')[0];
+        val = isNode ? isNode.textContent : '';
+      } else {
+        const vNode = cellEl.getElementsByTagName('v')[0];
+        val = vNode ? vNode.textContent : '';
+      }
+
+      while (rowCells.length <= colIdx) rowCells.push('');
+      rowCells[colIdx] = (val || '').trim();
+    }
+    if (rowCells.some(v => v !== '')) rows.push(rowCells);
+  }
+  return rows;
+}
+
+// ==========================================================================
+// EXCEL Importer (支援 .xlsx / .xls / .csv，自動建立未存在員工並覆蓋班表)
+// ==========================================================================
+async function importExcelSchedule(file) {
+  try {
+    const isXlsx = file.name.toLowerCase().endsWith('.xlsx');
+    let rows = [];
+    let rawTextForMonth = '';
+
+    if (isXlsx) {
+      rows = await parseXlsxFileToRows(file);
+    } else {
+      const content = await file.text();
+      rawTextForMonth = content;
+      if (content.includes('<table') || content.includes('<tr')) {
+        const doc = new DOMParser().parseFromString(content, 'text/html');
+        rows = Array.from(doc.querySelectorAll('tr')).map(tr =>
+          Array.from(tr.querySelectorAll('th, td')).map(cell => cell.textContent.trim())
+        );
+      } else {
+        rows = content.split(/\r?\n/).filter(l => l.trim()).map(line =>
+          line.split(',').map(c => c.replace(/^"|"$/g, '').trim())
+        );
+      }
+    }
+
+    if (rows.length === 0) {
+      showToast('EXCEL 檔案內容為空，無法匯入！', 'warning');
+      return;
+    }
+
+    // 偵測年/月 (從檔名或內容)
+    let targetYear = state.periodStart.getFullYear();
+    let targetMonth = state.periodStart.getMonth();
+    const ymMatch = (file.name + ' ' + rawTextForMonth).match(/(\d{4})\s*年\s*(\d{1,2})\s*月/);
+    if (ymMatch) {
+      targetYear = parseInt(ymMatch[1], 10);
+      targetMonth = parseInt(ymMatch[2], 10) - 1;
+    }
+
+    const findShiftByCellText = (rawText) => {
+      if (!rawText || rawText === '-') return null;
+      const cleaned = rawText.replace(/\s*\(\+[\d.]+h\)\s*$/i, '').trim();
+      const bracketMatch = cleaned.match(/^(.+?)\s*\[(.+?)\]$/);
+      const codeCandidate = bracketMatch ? bracketMatch[2].trim() : cleaned;
+      const nameCandidate = bracketMatch ? bracketMatch[1].trim() : cleaned;
+
+      return state.shifts.find(s =>
+        (s.enCode && s.enCode.toUpperCase() === codeCandidate.toUpperCase()) ||
+        (s.code && s.code.toUpperCase() === codeCandidate.toUpperCase()) ||
+        s.name === nameCandidate ||
+        s.name === cleaned
+      ) || null;
+    };
+
+    const AUTO_STAFF_COLORS = ['#6366f1', '#ec4899', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6', '#f43f5e', '#14b8a6'];
+    let currentColDateMap = {};
+    let updatedCount = 0;
+    let createdStaffCount = 0;
+
+    rows.forEach(cells => {
+      if (cells.length < 2) return;
+
+      // 若遇到班別說明列 (如 A | 9:30~18:30)，代表排班表格結束，清除日期欄位對應
+      if (cells.some(c => /\d{1,2}:\d{2}\s*[~～-]/.test(c))) {
+        currentColDateMap = {};
+        return;
+      }
+
+      // 檢查是否為日期列 (如 1/1, 1/2, ..., 1/16...)
+      const dateMap = {};
+      let dateHits = 0;
+      for (let c = 1; c < cells.length; c++) {
+        const val = cells[c];
+        const slashMatch = val.match(/^(\d{1,2})\/(\d{1,2})$/);
+        const numMatch = val.match(/^(\d{1,2})號?$/);
+        const mmddMatch = val.match(/^(\d{2})(\d{2})$/);
+        let m = targetMonth;
+        let d = null;
+        if (slashMatch) {
+          m = parseInt(slashMatch[1], 10) - 1;
+          d = parseInt(slashMatch[2], 10);
+        } else if (mmddMatch) {
+          m = parseInt(mmddMatch[1], 10) - 1;
+          d = parseInt(mmddMatch[2], 10);
+        } else if (numMatch) {
+          d = parseInt(numMatch[1], 10);
+        }
+        if (d !== null && d >= 1 && d <= 31) {
+          const iso = `${targetYear}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+          dateMap[c] = iso;
+          dateHits++;
+        }
+      }
+
+      if (dateHits >= 5) {
+        currentColDateMap = dateMap;
+        return;
+      }
+
+      // 檢查是否為員工列
+      const staffRaw = (cells[0] || '').replace(/\s*\([^)]*\)\s*$/, '').trim();
+      if (!staffRaw || Object.keys(currentColDateMap).length === 0) return;
+
+      let staff = state.staff.find(s => s.name === staffRaw);
+      if (!staff) {
+        // 避免將班別代碼列或統計列誤判為員工：必須非班別代碼，且至少有一格對應到有效班別
+        const isShiftLabel = state.shifts.some(s =>
+          s.name === staffRaw || s.code === staffRaw || s.enCode === staffRaw
+        );
+        const hasValidShiftCell = Object.keys(currentColDateMap).some(colIdxStr => {
+          const cVal = (cells[parseInt(colIdxStr, 10)] || '').trim();
+          return !!findShiftByCellText(cVal);
+        });
+        if (isShiftLabel || !hasValidShiftCell) return;
+
+        if (!state.roles.includes('未設定')) {
+          state.roles.push('未設定');
+        }
+        staff = {
+          id: `staff_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+          name: staffRaw,
+          role: '未設定',
+          wage: 200,
+          maxHours: 40,
+          periodMaxHours: 160,
+          color: AUTO_STAFF_COLORS[state.staff.length % AUTO_STAFF_COLORS.length],
+          offPref: 'none',
+          leaveQuota: null
+        };
+        state.staff.push(staff);
+        createdStaffCount++;
+      }
+
+      Object.entries(currentColDateMap).forEach(([colIdxStr, dateIso]) => {
+        const colIdx = parseInt(colIdxStr, 10);
+        const cellVal = (cells[colIdx] || '').trim();
+        const key = `${staff.id}_${dateIso}`;
+        const otMatch = cellVal.match(/\(\+([\d.]+)h\)/i);
+        const otHours = otMatch ? (parseFloat(otMatch[1]) || 0) : 0;
+
+        if (!cellVal || cellVal === '-') {
+          delete state.schedules[key];
+        } else {
+          const matchedShift = findShiftByCellText(cellVal);
+          if (matchedShift) {
+            state.schedules[key] = {
+              shiftId: matchedShift.id,
+              otHours,
+              earlyLeaveHours: 0
+            };
+            updatedCount++;
+          }
+        }
+      });
+    });
+
+    if (updatedCount === 0) {
+      showToast('未在 EXCEL 中偵測到符合班別的排班資料', 'warning');
+      return;
+    }
+
+    if (state.periodMode === 'month') {
+      state.periodStart = new Date(targetYear, targetMonth, 1);
+      state.periodEnd = new Date(targetYear, targetMonth + 1, 0);
+    }
+
+    saveState();
+    renderAll();
+    renderRolesManagementUI();
+    const createdMsg = createdStaffCount > 0 ? `，並自動建立 ${createdStaffCount} 位員工` : '';
+    showToast(`📥 已成功匯入 EXCEL 並覆蓋班表（更新 ${updatedCount} 筆班別${createdMsg}）！`, 'success');
+  } catch (err) {
+    showToast(`EXCEL 匯入失敗：${err.message}`, 'warning');
+  }
 }
   // ==========================================================================
   // Toast & Notifications
@@ -4041,7 +4647,7 @@ function doExportCustomExcel() {
       btnViewDay.addEventListener('click', () => {
         state.currentView = 'day';
         renderActiveView();
-        showToast('📱 已切換為手機單日排班卡片', 'info');
+        showToast('📅 已切換為月曆排班檢視', 'info');
       });
     }
     if (btnViewStaff) {
@@ -4375,6 +4981,41 @@ function doExportCustomExcel() {
     if (btnOpenShifts) btnOpenShifts.addEventListener('click', openShiftsModal);
     if (mBtnShifts) mBtnShifts.addEventListener('click', openShiftsModal);
 
+    const btnCalendarStaffTrigger = document.getElementById('btn-calendar-staff-trigger');
+    const calendarStaffDropdown = document.getElementById('calendar-staff-dropdown');
+    if (btnCalendarStaffTrigger && elCalendarStaffSelector) {
+      btnCalendarStaffTrigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = elCalendarStaffSelector.classList.toggle('open');
+        btnCalendarStaffTrigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      });
+      document.addEventListener('click', (e) => {
+        if (
+          elCalendarStaffSelector.classList.contains('open') &&
+          calendarStaffDropdown &&
+          !calendarStaffDropdown.contains(e.target)
+        ) {
+          elCalendarStaffSelector.classList.remove('open');
+          btnCalendarStaffTrigger.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+
+    const btnToggleLegend = document.getElementById('btn-toggle-legend-popover');
+    if (btnToggleLegend && elLegend) {
+      btnToggleLegend.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = elLegend.classList.toggle('open');
+        btnToggleLegend.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      });
+      document.addEventListener('click', (e) => {
+        if (elLegend.classList.contains('open') && !elLegend.contains(e.target) && !btnToggleLegend.contains(e.target)) {
+          elLegend.classList.remove('open');
+          btnToggleLegend.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+
     // Modal Close buttons
     document.querySelectorAll('.modal-close-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -4384,7 +5025,8 @@ function doExportCustomExcel() {
       });
     });
 
-    [elStaffModal, elShiftsModal, elRulesModal, elAutoRulesModal, elHoursModal, elCostModal, elLeavesModal, elExcelModal, elShiftStatsModal].forEach(modal => {
+    const elSettingsModal = document.getElementById('modal-settings');
+    [elStaffModal, elShiftsModal, elRulesModal, elAutoRulesModal, elHoursModal, elCostModal, elLeavesModal, elExcelModal, elShiftStatsModal, elSettingsModal].forEach(modal => {
       if (modal) {
         modal.addEventListener('click', (e) => {
           if (e.target === modal) modal.classList.remove('open');
@@ -4414,6 +5056,68 @@ function doExportCustomExcel() {
         if (state.activeTarget) {
           assignShift(state.activeTarget.staffId, state.activeTarget.dateStr, null, 0);
           closeBottomSheet();
+        }
+      });
+    }
+
+    const btnToggleAddStaff = document.getElementById('btn-toggle-add-staff');
+    if (btnToggleAddStaff) {
+      btnToggleAddStaff.addEventListener('click', () => {
+        const panelEl = document.getElementById('staff-form-panel');
+        if (!panelEl) return;
+        const isVisible = panelEl.style.display !== 'none';
+        if (isVisible) {
+          cancelEditStaff();
+        } else {
+          cancelEditStaff();
+          panelEl.style.display = 'block';
+          btnToggleAddStaff.textContent = '收合／取消';
+          btnToggleAddStaff.classList.remove('btn-primary');
+          btnToggleAddStaff.classList.add('btn-secondary');
+          const nameEl = document.getElementById('staff-name');
+          if (nameEl) nameEl.focus();
+        }
+      });
+    }
+
+    const btnToggleAddShift = document.getElementById('btn-toggle-add-shift');
+    const resetAndHideShiftPanel = () => {
+      const form = document.getElementById('form-add-shift');
+      if (form) {
+        delete form.dataset.editId;
+        form.reset();
+      }
+      const saveBtn = document.getElementById('btn-save-shift');
+      if (saveBtn) saveBtn.textContent = '＋ 新增班別';
+      const titleEl = document.getElementById('shift-form-title');
+      if (titleEl) titleEl.textContent = '⏰ 新增班別';
+      ['shift-code', 'shift-en-code', 'shift-start', 'shift-end', 'shift-break-hours', 'shift-hours', 'shift-target-staff', 'shift-is-leave'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = false;
+      });
+      const panelEl = document.getElementById('shift-form-panel');
+      if (panelEl) panelEl.style.display = 'none';
+      if (btnToggleAddShift) {
+        btnToggleAddShift.textContent = '＋ 新增班別';
+        btnToggleAddShift.classList.remove('btn-secondary');
+        btnToggleAddShift.classList.add('btn-primary');
+      }
+    };
+    if (btnToggleAddShift) {
+      btnToggleAddShift.addEventListener('click', () => {
+        const panelEl = document.getElementById('shift-form-panel');
+        if (!panelEl) return;
+        const isVisible = panelEl.style.display !== 'none';
+        if (isVisible) {
+          resetAndHideShiftPanel();
+        } else {
+          resetAndHideShiftPanel();
+          panelEl.style.display = 'block';
+          btnToggleAddShift.textContent = '收合／取消';
+          btnToggleAddShift.classList.remove('btn-primary');
+          btnToggleAddShift.classList.add('btn-secondary');
+          const codeEl = document.getElementById('shift-code');
+          if (codeEl) codeEl.focus();
         }
       });
     }
@@ -4469,13 +5173,13 @@ function doExportCustomExcel() {
       }
     }
 
-    // Add Shift Form Submit (簡化：留中文名稱、中文代碼、英文代碼、假別標記, 字體顏色, 透明)
+    // Add Shift Form Submit (班別與英文代碼)
     const formAddShift = document.getElementById('form-add-shift');
     if (formAddShift) {
       formAddShift.addEventListener('submit', (e) => {
         e.preventDefault();
-        const name = document.getElementById('shift-name').value.trim();
         const code = document.getElementById('shift-code').value.trim();
+        const name = code;
         const enCode = document.getElementById('shift-en-code').value.trim() || code;
         const start = document.getElementById('shift-start').value;
         const end = document.getElementById('shift-end').value;
@@ -4487,7 +5191,7 @@ function doExportCustomExcel() {
         const targetStaff = parseInt(document.getElementById('shift-target-staff').value, 10) || 1;
         const isLeave = document.getElementById('shift-is-leave') ? document.getElementById('shift-is-leave').checked : (hours === 0);
 
-        if (!name || !code) return;
+        if (!code) return;
 
         const editId = formAddShift.dataset.editId;
         if (editId) {
@@ -4495,8 +5199,8 @@ function doExportCustomExcel() {
           const existing = state.shifts.find(s => s.id === editId);
           if (existing) {
             existing.name = name;
-            existing.code = code.slice(0, 1);
-            existing.enCode = enCode.slice(0, 1);
+            existing.code = code;
+            existing.enCode = enCode;
             existing.start = start;
             existing.end = end;
             existing.breakHours = breakHours;
@@ -4507,31 +5211,21 @@ function doExportCustomExcel() {
             existing.targetStaff = targetStaff;
             existing.isLeave = isLeave;
             delete formAddShift.dataset.editId;
-            const saveBtn = document.getElementById('btn-save-shift');
-            if (saveBtn) saveBtn.textContent = '新增班別';
-            // Re-enable disabled fields
-            ['shift-name', 'shift-code', 'shift-start', 'shift-end', 'shift-break-hours', 'shift-hours', 'shift-target-staff', 'shift-is-leave'].forEach(id => {
-              const el = document.getElementById(id);
-              if (el) el.disabled = false;
-            });
             saveState();
             renderAll();
             renderShiftsModalList();
-            showToast(`已更新班別：${existing.name} [${existing.code}]`, 'success');
+            showToast(`已更新班別：${existing.name}`, 'success');
           }
         } else {
-          const newShift = { id: `shift_${Date.now()}`, name, code: code.slice(0, 1), enCode: enCode.slice(0, 1), start, end, breakHours, hours, color, textColor, bgTransparent, targetStaff, isLeave };
+          const newShift = { id: `shift_${Date.now()}`, name, code, enCode, start, end, breakHours, hours, color, textColor, bgTransparent, targetStaff, isLeave };
           state.shifts.push(newShift);
           if (!isLeave && hours > 0) state.shiftFairness.push(newShift.id);
           saveState();
           renderAll();
           renderShiftsModalList();
-          showToast(`已成功新增班別：${name} [${code}]`, 'success');
+          showToast(`已成功新增班別：${name}`, 'success');
         }
-        document.getElementById('shift-name').value = '';
-        document.getElementById('shift-code').value = '';
-        document.getElementById('shift-en-code').value = '';
-        if (document.getElementById('shift-break-hours')) document.getElementById('shift-break-hours').value = '1';
+        resetAndHideShiftPanel();
       });
     }
 
@@ -4630,6 +5324,81 @@ function doExportCustomExcel() {
 
     if (elThemeToggle) elThemeToggle.addEventListener('click', toggleThemeAction);
     if (mBtnTheme) mBtnTheme.addEventListener('click', toggleThemeAction);
+
+    // ======================================================================
+    // Settings Modal Hub (設定選單：匯出EXCEL、匯入EXCEL、JSON備份/復原、查看班表、主題)
+    // ======================================================================
+    const openSettingsModal = () => {
+      if (elSettingsModal) {
+        const themeLbl = document.getElementById('settings-theme-label');
+        const currentTheme = document.documentElement.getAttribute('data-theme');
+        if (themeLbl) themeLbl.textContent = currentTheme === 'light' ? '主題：淺色' : '主題：深色';
+        elSettingsModal.classList.add('open');
+      }
+    };
+    const btnOpenSettings = document.getElementById('btn-open-settings');
+    const mBtnSettings = document.getElementById('m-btn-settings');
+    if (btnOpenSettings) btnOpenSettings.addEventListener('click', openSettingsModal);
+    if (mBtnSettings) mBtnSettings.addEventListener('click', openSettingsModal);
+
+    const btnSettingsExportExcel = document.getElementById('btn-settings-export-excel');
+    if (btnSettingsExportExcel) {
+      btnSettingsExportExcel.addEventListener('click', () => {
+        if (elSettingsModal) elSettingsModal.classList.remove('open');
+        doExportCustomExcel();
+      });
+    }
+
+    const inputImportExcelFile = document.getElementById('input-import-excel-file');
+    const btnSettingsImportExcel = document.getElementById('btn-settings-import-excel');
+    if (btnSettingsImportExcel && inputImportExcelFile) {
+      btnSettingsImportExcel.addEventListener('click', () => {
+        if (elSettingsModal) elSettingsModal.classList.remove('open');
+        inputImportExcelFile.click();
+      });
+      inputImportExcelFile.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        if (confirm(`確定要匯入「${file.name}」並覆蓋目前的排班資料嗎？`)) {
+          importExcelSchedule(file);
+        }
+        inputImportExcelFile.value = '';
+      });
+    }
+
+    const btnSettingsExportJson = document.getElementById('btn-settings-export-json');
+    if (btnSettingsExportJson) {
+      btnSettingsExportJson.addEventListener('click', () => {
+        if (elSettingsModal) elSettingsModal.classList.remove('open');
+        doExportJson();
+      });
+    }
+
+    const btnSettingsImportJson = document.getElementById('btn-settings-import-json');
+    if (btnSettingsImportJson) {
+      btnSettingsImportJson.addEventListener('click', () => {
+        if (elSettingsModal) elSettingsModal.classList.remove('open');
+        triggerImport();
+      });
+    }
+
+    const btnSettingsViewSchedule = document.getElementById('btn-settings-view-schedule');
+    if (btnSettingsViewSchedule) {
+      btnSettingsViewSchedule.addEventListener('click', () => {
+        if (elSettingsModal) elSettingsModal.classList.remove('open');
+        switchView('week');
+      });
+    }
+
+    const btnSettingsTheme = document.getElementById('btn-settings-theme');
+    if (btnSettingsTheme) {
+      btnSettingsTheme.addEventListener('click', () => {
+        toggleThemeAction();
+        const themeLbl = document.getElementById('settings-theme-label');
+        const currentTheme = document.documentElement.getAttribute('data-theme');
+        if (themeLbl) themeLbl.textContent = currentTheme === 'light' ? '主題：淺色' : '主題：深色';
+      });
+    }
 
     // ======================================================================
     // Save Overtime from Drawer (with confirmation)
