@@ -4411,10 +4411,12 @@ function doExportCustomExcel() {
         colPtr += 3;
       }
       if (rowIdx === 0 && leaveShifts.length > 0) {
-        const leaveText = leaveShifts.map(ls => ls.name).join('\n');
-        const leaveFg = leaveShifts[0].textColor || '#ef4444';
-        lCells.push({ c: colPtr, val: leaveText, s: getStyleId({ bold: true, fg: leaveFg, border: true, wrap: true }) });
-        lCells.push({ c: colPtr + 1, val: '', s: getStyleId({ bold: true, fg: leaveFg, border: true, wrap: true }) });
+        const leaveRuns = leaveShifts.map((ls, idx) => ({
+          text: ls.name + (idx < leaveShifts.length - 1 ? '\n' : ''),
+          fg: ls.textColor || '#ef4444'
+        }));
+        lCells.push({ c: colPtr, val: leaveRuns.map(r => r.text).join(''), richRuns: leaveRuns, s: getStyleId({ bold: true, fg: leaveRuns[0].fg, border: true, wrap: true }) });
+        lCells.push({ c: colPtr + 1, val: '', s: getStyleId({ bold: true, fg: leaveRuns[0].fg, border: true, wrap: true }) });
         merges.push(`${colToLetter(colPtr)}${rIdx}:${colToLetter(colPtr + 1)}${rIdx}`);
       }
       pushRow(lCells, 30);
@@ -4453,6 +4455,12 @@ function doExportCustomExcel() {
   const rowsXml = sheetRows.map(row => {
     const cellsXml = row.cells.map(cell => {
       const ref = `${colToLetter(cell.c)}${row.r}`;
+      if (cell.richRuns && cell.richRuns.length > 0) {
+        const runsXml = cell.richRuns.map(run =>
+          `<r><rPr><b/><sz val="12"/><color rgb="${toArgb(run.fg)}"/><rFont val="PMingLiu"/></rPr><t xml:space="preserve">${xmlEsc(run.text)}</t></r>`
+        ).join('');
+        return `<c r="${ref}" s="${cell.s}" t="inlineStr"><is>${runsXml}</is></c>`;
+      }
       if (cell.val === '') return `<c r="${ref}" s="${cell.s}"/>`;
       return `<c r="${ref}" s="${cell.s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(cell.val)}</t></is></c>`;
     }).join('');
