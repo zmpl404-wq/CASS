@@ -4394,29 +4394,32 @@ function doExportCustomExcel() {
   const fmtTime = (t) => (t || '').replace(/^0(\d):/, '$1:');
 
   if (workShifts.length > 0 || leaveShifts.length > 0) {
-    for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
+    const legendRowsCount = Math.max(2, leaveShifts.length);
+    for (let rowIdx = 0; rowIdx < legendRowsCount; rowIdx++) {
       const rIdx = rowNum;
       const lCells = [];
       let colPtr = 1;
-      for (let colIdx = 0; colIdx < pairCols; colIdx++) {
-        const sh = workShifts[colIdx * 2 + rowIdx];
-        const codeText = sh ? (sh.enCode || sh.code || sh.name) : '';
-        const fg = sh ? (sh.textColor || '#000000') : '#000000';
-        const timeText = (sh && sh.start && sh.end && sh.start !== '-') ? `${fmtTime(sh.start)}~${fmtTime(sh.end)}` : '';
+      if (rowIdx < 2) {
+        for (let colIdx = 0; colIdx < pairCols; colIdx++) {
+          const sh = workShifts[colIdx * 2 + rowIdx];
+          const codeText = sh ? (sh.enCode || sh.code || sh.name) : '';
+          const fg = sh ? (sh.textColor || '#000000') : '#000000';
+          const timeText = (sh && sh.start && sh.end && sh.start !== '-') ? `${fmtTime(sh.start)}~${fmtTime(sh.end)}` : '';
 
-        lCells.push({ c: colPtr, val: codeText, s: getStyleId({ bold: true, fg, border: true }) });
-        lCells.push({ c: colPtr + 1, val: timeText, s: getStyleId({ bold: true, border: true, wrap: true }) });
-        lCells.push({ c: colPtr + 2, val: '', s: getStyleId({ bold: true, border: true, wrap: true }) });
-        merges.push(`${colToLetter(colPtr + 1)}${rIdx}:${colToLetter(colPtr + 2)}${rIdx}`);
-        colPtr += 3;
+          lCells.push({ c: colPtr, val: codeText, s: getStyleId({ bold: true, fg, border: true }) });
+          lCells.push({ c: colPtr + 1, val: timeText, s: getStyleId({ bold: true, border: true, wrap: true }) });
+          lCells.push({ c: colPtr + 2, val: '', s: getStyleId({ bold: true, border: true, wrap: true }) });
+          merges.push(`${colToLetter(colPtr + 1)}${rIdx}:${colToLetter(colPtr + 2)}${rIdx}`);
+          colPtr += 3;
+        }
+      } else {
+        colPtr += pairCols * 3;
       }
-      if (rowIdx === 0 && leaveShifts.length > 0) {
-        const leaveRuns = leaveShifts.map((ls, idx) => ({
-          text: ls.name + (idx < leaveShifts.length - 1 ? '\n' : ''),
-          fg: ls.textColor || '#ef4444'
-        }));
-        lCells.push({ c: colPtr, val: leaveRuns.map(r => r.text).join(''), richRuns: leaveRuns, s: getStyleId({ bold: true, fg: leaveRuns[0].fg, border: true, wrap: true }) });
-        lCells.push({ c: colPtr + 1, val: '', s: getStyleId({ bold: true, fg: leaveRuns[0].fg, border: true, wrap: true }) });
+      if (rowIdx < leaveShifts.length) {
+        const ls = leaveShifts[rowIdx];
+        const leaveFg = ls.textColor || '#ef4444';
+        lCells.push({ c: colPtr, val: ls.name, s: getStyleId({ bold: true, fg: leaveFg, border: true }) });
+        lCells.push({ c: colPtr + 1, val: '', s: getStyleId({ bold: true, fg: leaveFg, border: true }) });
         merges.push(`${colToLetter(colPtr)}${rIdx}:${colToLetter(colPtr + 1)}${rIdx}`);
       }
       pushRow(lCells, 30);
