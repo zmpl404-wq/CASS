@@ -4215,8 +4215,11 @@ function doExportCustomExcel() {
   </style>
 </head>
 <body>
-<table>
-<colgroup><col width="56" style="width:42pt;">${'<col width="48" style="width:36pt;">'.repeat(16)}</colgroup>`;
+<table width="824" style="width:618pt;border-collapse:collapse;table-layout:fixed;">
+<colgroup><col width="56" style="width:42pt;mso-width-source:userset;">${'<col width="48" style="width:36pt;mso-width-source:userset;">'.repeat(16)}</colgroup>`;
+
+  const ROW_ATTR = 'height="25" style="height:19pt;mso-height-source:userset;"';
+  const LEGEND_ROW_ATTR = 'height="40" style="height:30pt;mso-height-source:userset;"';
 
   const renderHalfMonth = (startDay, endDay, customTitle, colAHeaderDate, colAHeaderWeek) => {
     const colCount = 17;
@@ -4224,40 +4227,40 @@ function doExportCustomExcel() {
 
     // 1. 標題 / 國定假日、24 節氣與農曆節慶列
     if (customTitle) {
-      html += `<tr><th colspan="${colCount}" style="border:none;font-weight:normal;font-size:12pt;height:16.5pt;">${escapeHtml(customTitle)}</th></tr>`;
+      html += `<tr ${ROW_ATTR}><th colspan="${colCount}" style="border:none;font-weight:normal;font-size:12pt;height:19pt;">${escapeHtml(customTitle)}</th></tr>`;
     } else {
-      html += `<tr><td class="holiday-row-cell"></td>`;
+      html += `<tr ${ROW_ATTR}><td width="56" height="25" class="holiday-row-cell" style="width:42pt;height:19pt;"></td>`;
       for (let day = startDay; day <= endDay; day++) {
         const d = new Date(year, month, day);
         const topLabel = getDateTopAnnotation(d);
-        html += `<td class="holiday-row-cell">${escapeHtml(topLabel)}</td>`;
+        html += `<td width="48" height="25" class="holiday-row-cell" style="width:36pt;height:19pt;">${escapeHtml(topLabel)}</td>`;
       }
-      for (let p = 0; p < padCount; p++) html += `<td class="holiday-row-cell"></td>`;
+      for (let p = 0; p < padCount; p++) html += `<td width="48" height="25" class="holiday-row-cell" style="width:36pt;height:19pt;"></td>`;
       html += `</tr>`;
     }
 
     // 2. 日期列
-    html += `<tr><th class="header-date">${escapeHtml(colAHeaderDate)}</th>`;
+    html += `<tr ${ROW_ATTR}><th width="56" height="25" class="header-date" style="width:42pt;height:19pt;">${escapeHtml(colAHeaderDate)}</th>`;
     for (let day = startDay; day <= endDay; day++) {
       const d = new Date(year, month, day);
-      html += `<th class="header-date">${getDayLabel(d)}</th>`;
+      html += `<th width="48" height="25" class="header-date" style="width:36pt;height:19pt;">${getDayLabel(d)}</th>`;
     }
-    for (let p = 0; p < padCount; p++) html += `<th class="header-date"></th>`;
+    for (let p = 0; p < padCount; p++) html += `<th width="48" height="25" class="header-date" style="width:36pt;height:19pt;"></th>`;
     html += `</tr>`;
 
     // 3. 星期列 (六、日與國定假日標記鵝黃色)
-    html += `<tr><th class="header-week">${escapeHtml(colAHeaderWeek)}</th>`;
+    html += `<tr ${ROW_ATTR}><th width="56" height="25" class="header-week" style="width:42pt;height:19pt;">${escapeHtml(colAHeaderWeek)}</th>`;
     for (let day = startDay; day <= endDay; day++) {
       const d = new Date(year, month, day);
       const bg = isHolidayOrWeekend(d) ? `background-color:${GOOSE_YELLOW};` : 'background-color:#ffffff;';
-      html += `<th class="header-week" style="${bg}">${getWeekLabel(d)}</th>`;
+      html += `<th width="48" height="25" class="header-week" style="width:36pt;height:19pt;${bg}">${getWeekLabel(d)}</th>`;
     }
-    for (let p = 0; p < padCount; p++) html += `<th class="header-week"></th>`;
+    for (let p = 0; p < padCount; p++) html += `<th width="48" height="25" class="header-week" style="width:36pt;height:19pt;"></th>`;
     html += `</tr>`;
 
     // 4. 員工排班資料列
     state.staff.forEach(staff => {
-      html += `<tr><td class="staff-name-col">${escapeHtml(getStaffLabel(staff))}</td>`;
+      html += `<tr ${ROW_ATTR}><td width="56" height="25" class="staff-name-col" style="width:42pt;height:19pt;">${escapeHtml(getStaffLabel(staff))}</td>`;
       for (let day = startDay; day <= endDay; day++) {
         const d = new Date(year, month, day);
         const dateIso = formatDateIso(d);
@@ -4273,12 +4276,12 @@ function doExportCustomExcel() {
           const pStyle = getShiftPillStyle(shift);
           const textColor = shift.textColor || pStyle.color || '#000000';
           const cellBg = showColor ? pStyle.bg : holidayBg;
-          html += `<td class="shift-cell" style="background-color:${cellBg};color:${textColor};">${escapeHtml(shiftText + otText)}</td>`;
+          html += `<td width="48" height="25" class="shift-cell" style="width:36pt;height:19pt;background-color:${cellBg};color:${textColor};">${escapeHtml(shiftText + otText)}</td>`;
         } else {
-          html += `<td class="shift-cell" style="background-color:${holidayBg};color:#94a3b8;"></td>`;
+          html += `<td width="48" height="25" class="shift-cell" style="width:36pt;height:19pt;background-color:${holidayBg};color:#94a3b8;"></td>`;
         }
       }
-      for (let p = 0; p < padCount; p++) html += `<td class="shift-cell" style="background-color:#ffffff;"></td>`;
+      for (let p = 0; p < padCount; p++) html += `<td width="48" height="25" class="shift-cell" style="width:36pt;height:19pt;background-color:#ffffff;"></td>`;
       html += `</tr>`;
     });
   };
@@ -4296,24 +4299,24 @@ function doExportCustomExcel() {
 
   if (workShifts.length > 0 || leaveShifts.length > 0) {
     for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
-      html += `<tr>`;
+      html += `<tr ${LEGEND_ROW_ATTR}>`;
       for (let colIdx = 0; colIdx < pairCols; colIdx++) {
         const sh = workShifts[colIdx * 2 + rowIdx];
         if (sh) {
           const codeLabel = langOpt === 'en' ? (sh.enCode || sh.code || sh.name) : `${sh.name}[${sh.code}]`;
           const fmtTime = (t) => (t || '').replace(/^0(\d):/, '$1:');
           const timeLabel = (sh.start && sh.end && sh.start !== '-') ? `${fmtTime(sh.start)}~${fmtTime(sh.end)}` : '';
-          html += `<td class="legend-code" style="color:${sh.textColor || '#000000'};">${escapeHtml(codeLabel)}</td>`;
-          html += `<td colspan="2" class="legend-time">${escapeHtml(timeLabel)}</td>`;
+          html += `<td height="40" class="legend-code" style="height:30pt;color:${sh.textColor || '#000000'};">${escapeHtml(codeLabel)}</td>`;
+          html += `<td colspan="2" width="96" height="40" class="legend-time" style="width:72pt;height:30pt;">${escapeHtml(timeLabel)}</td>`;
         } else {
-          html += `<td class="legend-code"></td><td colspan="2" class="legend-time"></td>`;
+          html += `<td height="40" class="legend-code" style="height:30pt;"></td><td colspan="2" width="96" height="40" class="legend-time" style="width:72pt;height:30pt;"></td>`;
         }
       }
       if (rowIdx === 0 && leaveShifts.length > 0) {
         const leaveHtml = leaveShifts.map(ls =>
           `<div style="color:${ls.textColor || '#ef4444'};font-weight:bold;">${escapeHtml(ls.name)}</div>`
         ).join('');
-        html += `<td colspan="2" rowspan="1" style="background-color:#ffffff;font-weight:bold;">${leaveHtml}</td>`;
+        html += `<td colspan="2" width="96" height="40" rowspan="1" style="width:72pt;height:30pt;background-color:#ffffff;font-weight:bold;">${leaveHtml}</td>`;
       }
       html += `</tr>`;
     }
