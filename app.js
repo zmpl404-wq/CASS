@@ -4129,213 +4129,392 @@ function getDateTopAnnotation(d) {
 }
 
 // ==========================================================================
-// Fully Tailored Two-Tier EXCEL Exporter (如圖格式 + 國定假日鵝黃色 + 下方班別表)
+// Native .xlsx (ZIP + OpenXML) Builder (支援手機與電腦一致欄寬列高與樣式)
 // ==========================================================================
+function buildZipBlobFromTextFiles(fileMap) {
+  const encoder = new TextEncoder();
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (bytes) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  Object.entries(fileMap).forEach(([name, content]) => {
+    const nameBytes = encoder.encode(name);
+    const dataBytes = encoder.encode(content);
+    const crc = crc32(dataBytes);
+    const size = dataBytes.length;
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    lv.setUint16(8, 0, true);      // STORE (no compression)
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+
+    localParts.push(lh, dataBytes);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+
+    centralParts.push(ch);
+    offset += lh.length + size;
+  });
+
+  const cdStart = offset;
+  let cdSize = 0;
+  centralParts.forEach(p => { cdSize += p.length; });
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, centralParts.length, true);
+  ev.setUint16(10, centralParts.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, cdStart, true);
+
+  return new Blob([...localParts, ...centralParts, eocd], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+}
+
 function doExportCustomExcel() {
   const year = state.periodStart.getFullYear();
-  const month = state.periodStart.getMonth(); // 0-indexed
-  const daysInMonth = new Date(year, month + 1, 0).getDate(); // 28, 29, 30, 31
+  const month = state.periodStart.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
 
   if (state.staff.length === 0) {
     showToast('名冊內無員工資料，無法匯出排班表！', 'warning');
     return;
   }
 
-  const langOpt = 'en';
-  const showColor = false;
-  const staffFormat = 'name-only';
-  const dateFormat = 'slash';
-  const weekFormat = 'char';
+  const xmlEsc = (str) => String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
-  const titleTopInput = '';
-  const titleBottomInput = '';
+  const toArgb = (hex) => {
+    const clean = (hex || '#000000').replace('#', '').trim();
+    const full = clean.length === 3
+      ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
+      : clean.padEnd(6, '0').slice(0, 6);
+    return 'FF' + full.toUpperCase();
+  };
 
-  const headerA2 = '';
-  const headerA3 = '';
-  const headerA13 = '';
-  const headerA14 = '';
-
-  function getDayLabel(d) {
-    const dayNum = d.getDate();
-    const m = d.getMonth() + 1;
-    if (dateFormat === 'mmdd') {
-      return `${String(m).padStart(2, '0')}${String(dayNum).padStart(2, '0')}`;
-    } else if (dateFormat === 'num') {
-      return `${dayNum}號`;
+  const colToLetter = (colIdx1) => {
+    let n = colIdx1;
+    let s = '';
+    while (n > 0) {
+      const r = (n - 1) % 26;
+      s = String.fromCharCode(65 + r) + s;
+      n = Math.floor((n - 1) / 26);
     }
-    return `${m}/${dayNum}`;
-  }
+    return s;
+  };
 
-  function getWeekLabel(d) {
-    const idx = d.getDay();
-    if (weekFormat === 'full') return DAY_NAMES_FULL_ZH[idx];
-    if (weekFormat === 'short') return DAY_NAMES_ZH[idx];
-    return DAY_NAMES_SHORT_ZH[idx];
-  }
+  // Style registry for xl/styles.xml
+  const fonts = [];
+  const fontIndexMap = {};
+  const getFontId = (bold, colorHex) => {
+    const argb = toArgb(colorHex || '#000000');
+    const key = `${bold ? 1 : 0}_${argb}`;
+    if (fontIndexMap[key] !== undefined) return fontIndexMap[key];
+    const id = fonts.length;
+    fonts.push({ bold, argb });
+    fontIndexMap[key] = id;
+    return id;
+  };
 
-  function getStaffLabel(staff) {
-    return staffFormat === 'name-role' ? `${staff.name} (${staff.role})` : staff.name;
-  }
+  const fills = [
+    { type: 'none' },    // 0: required by OpenXML
+    { type: 'gray125' }  // 1: required by OpenXML
+  ];
+  const fillIndexMap = {};
+  const getFillId = (bgHex) => {
+    if (!bgHex || bgHex.toLowerCase() === '#ffffff') return 0;
+    const argb = toArgb(bgHex);
+    if (fillIndexMap[argb] !== undefined) return fillIndexMap[argb];
+    const id = fills.length;
+    fills.push({ type: 'solid', argb });
+    fillIndexMap[argb] = id;
+    return id;
+  };
 
-  const GOOSE_YELLOW = '#ffffcc';
+  // Borders: 0 = none, 1 = thin black all sides
+  const cellXfs = [];
+  const xfIndexMap = {};
+  const getStyleId = ({ bold = false, fg = '#000000', bg = '#ffffff', border = true, wrap = false, numFmtId = 0 }) => {
+    const fId = getFontId(bold, fg);
+    const flId = getFillId(bg);
+    const bId = border ? 1 : 0;
+    const key = `${fId}_${flId}_${bId}_${wrap ? 1 : 0}_${numFmtId}`;
+    if (xfIndexMap[key] !== undefined) return xfIndexMap[key];
+    const id = cellXfs.length;
+    cellXfs.push({ fId, flId, bId, wrap, numFmtId });
+    xfIndexMap[key] = id;
+    return id;
+  };
+
+  // Pre-register default style 0
+  getStyleId({ bold: false, fg: '#000000', bg: '#ffffff', border: false });
+
+  const GOOSE_YELLOW = '#FFFFCC';
   const isHolidayOrWeekend = (d) => {
     const dow = d.getDay();
     return dow === 0 || dow === 6 || !!getTaiwanHolidayName(d);
   };
 
-  let html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-<head>
-  <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-  <!--[if gte mso 9]>
-  <xml>
-    <x:ExcelWorkbook>
-      <x:ExcelWorksheets>
-        <x:ExcelWorksheet>
-          <x:Name>${year}年${month + 1}月班表</x:Name>
-          <x:WorksheetOptions>
-            <x:DisplayGridlines/>
-          </x:WorksheetOptions>
-        </x:ExcelWorksheet>
-      </x:ExcelWorksheets>
-    </x:ExcelWorkbook>
-  </xml>
-  <![endif]-->
-  <style>
-    body { font-family: "PMingLiu", "新細明體", "Calibri", serif; font-size: 12pt; }
-    table { border-collapse: collapse; table-layout: fixed; }
-    th, td { border: 0.5pt solid #000000; text-align: center; vertical-align: middle; padding: 1px 2px; font-family: "PMingLiu", "新細明體", "Calibri", serif; font-size: 12pt; width: 36pt; height: 19pt; overflow: hidden; }
-    .no-border { border: none !important; }
-    .holiday-row-cell { border: none !important; font-family: "PMingLiu", "新細明體", "Calibri", serif; font-size: 12pt; font-weight: normal; color: #000000; height: 19pt; }
-    .header-date { font-weight: bold; background-color: #ffffff; color: #000000; mso-number-format: "\@"; }
-    .header-week { font-weight: normal; background-color: #ffffff; color: #000000; }
-    .staff-name-col { font-weight: normal; text-align: center; background-color: #ffffff; color: #000000; white-space: nowrap; overflow: visible; padding: 1px 3px; width: 42pt; }
-    .shift-cell { font-size: 12pt; font-weight: bold; }
-    .legend-code { font-weight: bold; background-color: #ffffff; color: #000000; height: 30pt; }
-    .legend-time { font-size: 12pt; font-weight: bold; background-color: #ffffff; color: #000000; white-space: normal; word-wrap: break-word; height: 30pt; }
-  </style>
-</head>
-<body>
-<table width="824" style="width:618pt;border-collapse:collapse;table-layout:fixed;">
-<colgroup><col width="56" style="width:42pt;mso-width-source:userset;">${'<col width="48" style="width:36pt;mso-width-source:userset;">'.repeat(16)}</colgroup>`;
+  const sheetRows = [];
+  const merges = [];
+  let rowNum = 1;
 
-  const ROW_ATTR = 'height="25" style="height:19pt;mso-height-source:userset;"';
-  const LEGEND_ROW_ATTR = 'height="40" style="height:30pt;mso-height-source:userset;"';
+  const pushRow = (cells, heightPt = 19) => {
+    sheetRows.push({ r: rowNum, ht: heightPt, cells });
+    rowNum++;
+  };
 
-  const renderHalfMonth = (startDay, endDay, customTitle, colAHeaderDate, colAHeaderWeek) => {
-    const colCount = 17;
+  const buildHalfMonth = (startDay, endDay) => {
     const padCount = Math.max(0, 16 - (endDay - startDay + 1));
 
-    // 1. 標題 / 國定假日、24 節氣與農曆節慶列
-    if (customTitle) {
-      html += `<tr ${ROW_ATTR}><th colspan="${colCount}" style="border:none;font-weight:normal;font-size:12pt;height:19pt;">${escapeHtml(customTitle)}</th></tr>`;
-    } else {
-      html += `<tr ${ROW_ATTR}><td width="56" height="25" class="holiday-row-cell" style="width:42pt;height:19pt;"></td>`;
-      for (let day = startDay; day <= endDay; day++) {
-        const d = new Date(year, month, day);
-        const topLabel = getDateTopAnnotation(d);
-        html += `<td width="48" height="25" class="holiday-row-cell" style="width:36pt;height:19pt;">${escapeHtml(topLabel)}</td>`;
-      }
-      for (let p = 0; p < padCount; p++) html += `<td width="48" height="25" class="holiday-row-cell" style="width:36pt;height:19pt;"></td>`;
-      html += `</tr>`;
-    }
-
-    // 2. 日期列
-    html += `<tr ${ROW_ATTR}><th width="56" height="25" class="header-date" style="width:42pt;height:19pt;">${escapeHtml(colAHeaderDate)}</th>`;
+    // 1. 國定假日 / 24 節氣 / 農曆列 (無框線、不粗體)
+    const topCells = [{ c: 1, val: '', s: getStyleId({ bold: false, border: false }) }];
     for (let day = startDay; day <= endDay; day++) {
       const d = new Date(year, month, day);
-      html += `<th width="48" height="25" class="header-date" style="width:36pt;height:19pt;">${getDayLabel(d)}</th>`;
+      topCells.push({
+        c: (day - startDay) + 2,
+        val: getDateTopAnnotation(d),
+        s: getStyleId({ bold: false, border: false })
+      });
     }
-    for (let p = 0; p < padCount; p++) html += `<th width="48" height="25" class="header-date" style="width:36pt;height:19pt;"></th>`;
-    html += `</tr>`;
+    for (let p = 0; p < padCount; p++) {
+      topCells.push({ c: (endDay - startDay + 1) + 2 + p, val: '', s: getStyleId({ bold: false, border: false }) });
+    }
+    pushRow(topCells, 19);
 
-    // 3. 星期列 (六、日與國定假日標記鵝黃色)
-    html += `<tr ${ROW_ATTR}><th width="56" height="25" class="header-week" style="width:42pt;height:19pt;">${escapeHtml(colAHeaderWeek)}</th>`;
+    // 2. 日期列 (1/1, 1/2... 粗體文字格式 @)
+    const dateCells = [{ c: 1, val: '', s: getStyleId({ bold: true, border: true, numFmtId: 49 }) }];
     for (let day = startDay; day <= endDay; day++) {
       const d = new Date(year, month, day);
-      const bg = isHolidayOrWeekend(d) ? `background-color:${GOOSE_YELLOW};` : 'background-color:#ffffff;';
-      html += `<th width="48" height="25" class="header-week" style="width:36pt;height:19pt;${bg}">${getWeekLabel(d)}</th>`;
+      dateCells.push({
+        c: (day - startDay) + 2,
+        val: `${d.getMonth() + 1}/${d.getDate()}`,
+        s: getStyleId({ bold: true, border: true, numFmtId: 49 })
+      });
     }
-    for (let p = 0; p < padCount; p++) html += `<th width="48" height="25" class="header-week" style="width:36pt;height:19pt;"></th>`;
-    html += `</tr>`;
+    for (let p = 0; p < padCount; p++) {
+      dateCells.push({ c: (endDay - startDay + 1) + 2 + p, val: '', s: getStyleId({ bold: true, border: true, numFmtId: 49 }) });
+    }
+    pushRow(dateCells, 19);
 
-    // 4. 員工排班資料列
+    // 3. 星期列 (不粗體、假日/六日鵝黃色)
+    const weekCells = [{ c: 1, val: '', s: getStyleId({ bold: false, border: true }) }];
+    for (let day = startDay; day <= endDay; day++) {
+      const d = new Date(year, month, day);
+      const bg = isHolidayOrWeekend(d) ? GOOSE_YELLOW : '#ffffff';
+      weekCells.push({
+        c: (day - startDay) + 2,
+        val: DAY_NAMES_SHORT_ZH[d.getDay()],
+        s: getStyleId({ bold: false, bg, border: true })
+      });
+    }
+    for (let p = 0; p < padCount; p++) {
+      weekCells.push({ c: (endDay - startDay + 1) + 2 + p, val: '', s: getStyleId({ bold: false, border: true }) });
+    }
+    pushRow(weekCells, 19);
+
+    // 4. 員工排班列 (人名不粗體、班別粗體)
     state.staff.forEach(staff => {
-      html += `<tr ${ROW_ATTR}><td width="56" height="25" class="staff-name-col" style="width:42pt;height:19pt;">${escapeHtml(getStaffLabel(staff))}</td>`;
+      const rowCells = [{ c: 1, val: staff.name, s: getStyleId({ bold: false, border: true }) }];
       for (let day = startDay; day <= endDay; day++) {
         const d = new Date(year, month, day);
         const dateIso = formatDateIso(d);
         const entry = getScheduleEntry(staff.id, dateIso);
         const shift = entry && entry.shiftId ? state.shifts.find(s => s.id === entry.shiftId) : null;
-        const holidayBg = isHolidayOrWeekend(d) ? GOOSE_YELLOW : '#ffffff';
+        const bg = isHolidayOrWeekend(d) ? GOOSE_YELLOW : '#ffffff';
 
         if (shift) {
-          const shiftText = langOpt === 'en'
-            ? (shift.enCode || shift.code || shift.name)
-            : `${shift.name} [${shift.code}]`;
+          const shiftText = shift.enCode || shift.code || shift.name;
           const otText = entry.otHours > 0 ? ` (+${entry.otHours}h)` : '';
-          const pStyle = getShiftPillStyle(shift);
-          const textColor = shift.textColor || pStyle.color || '#000000';
-          const cellBg = showColor ? pStyle.bg : holidayBg;
-          html += `<td width="48" height="25" class="shift-cell" style="width:36pt;height:19pt;background-color:${cellBg};color:${textColor};">${escapeHtml(shiftText + otText)}</td>`;
+          const fg = shift.textColor || '#000000';
+          rowCells.push({
+            c: (day - startDay) + 2,
+            val: shiftText + otText,
+            s: getStyleId({ bold: true, fg, bg, border: true })
+          });
         } else {
-          html += `<td width="48" height="25" class="shift-cell" style="width:36pt;height:19pt;background-color:${holidayBg};color:#94a3b8;"></td>`;
+          rowCells.push({
+            c: (day - startDay) + 2,
+            val: '',
+            s: getStyleId({ bold: true, bg, border: true })
+          });
         }
       }
-      for (let p = 0; p < padCount; p++) html += `<td width="48" height="25" class="shift-cell" style="width:36pt;height:19pt;background-color:#ffffff;"></td>`;
-      html += `</tr>`;
+      for (let p = 0; p < padCount; p++) {
+        rowCells.push({ c: (endDay - startDay + 1) + 2 + p, val: '', s: getStyleId({ bold: true, border: true }) });
+      }
+      pushRow(rowCells, 19);
     });
   };
 
-  // 上半月 (1 ~ 15 號)
-  renderHalfMonth(1, 15, titleTopInput, headerA2, headerA3);
+  // 上半月 (1 ~ 15 號) 與 下半月 (16 ~ 月底)
+  buildHalfMonth(1, 15);
+  buildHalfMonth(16, daysInMonth);
 
-  // 下半月 (16 ~ 月底，緊接在上半月下方，僅隔 24 節氣／假日列)
-  renderHalfMonth(16, daysInMonth, titleBottomInput, headerA13, headerA14);
-
-  // 下方班別對照表 (2 列對照，如圖所示)
+  // 下方班別對照表 (2 列對照，跨 2 欄自動換行)
   const workShifts = state.shifts.filter(s => !s.isLeave && s.hours > 0);
   const leaveShifts = state.shifts.filter(s => s.isLeave || s.hours === 0);
   const pairCols = Math.ceil(workShifts.length / 2);
+  const fmtTime = (t) => (t || '').replace(/^0(\d):/, '$1:');
 
   if (workShifts.length > 0 || leaveShifts.length > 0) {
     for (let rowIdx = 0; rowIdx < 2; rowIdx++) {
-      html += `<tr ${LEGEND_ROW_ATTR}>`;
+      const rIdx = rowNum;
+      const lCells = [];
+      let colPtr = 1;
       for (let colIdx = 0; colIdx < pairCols; colIdx++) {
         const sh = workShifts[colIdx * 2 + rowIdx];
-        if (sh) {
-          const codeLabel = langOpt === 'en' ? (sh.enCode || sh.code || sh.name) : `${sh.name}[${sh.code}]`;
-          const fmtTime = (t) => (t || '').replace(/^0(\d):/, '$1:');
-          const timeLabel = (sh.start && sh.end && sh.start !== '-') ? `${fmtTime(sh.start)}~${fmtTime(sh.end)}` : '';
-          html += `<td height="40" class="legend-code" style="height:30pt;color:${sh.textColor || '#000000'};">${escapeHtml(codeLabel)}</td>`;
-          html += `<td colspan="2" width="96" height="40" class="legend-time" style="width:72pt;height:30pt;">${escapeHtml(timeLabel)}</td>`;
-        } else {
-          html += `<td height="40" class="legend-code" style="height:30pt;"></td><td colspan="2" width="96" height="40" class="legend-time" style="width:72pt;height:30pt;"></td>`;
-        }
+        const codeText = sh ? (sh.enCode || sh.code || sh.name) : '';
+        const fg = sh ? (sh.textColor || '#000000') : '#000000';
+        const timeText = (sh && sh.start && sh.end && sh.start !== '-') ? `${fmtTime(sh.start)}~${fmtTime(sh.end)}` : '';
+
+        lCells.push({ c: colPtr, val: codeText, s: getStyleId({ bold: true, fg, border: true }) });
+        lCells.push({ c: colPtr + 1, val: timeText, s: getStyleId({ bold: true, border: true, wrap: true }) });
+        lCells.push({ c: colPtr + 2, val: '', s: getStyleId({ bold: true, border: true, wrap: true }) });
+        merges.push(`${colToLetter(colPtr + 1)}${rIdx}:${colToLetter(colPtr + 2)}${rIdx}`);
+        colPtr += 3;
       }
       if (rowIdx === 0 && leaveShifts.length > 0) {
-        const leaveHtml = leaveShifts.map(ls =>
-          `<div style="color:${ls.textColor || '#ef4444'};font-weight:bold;">${escapeHtml(ls.name)}</div>`
-        ).join('');
-        html += `<td colspan="2" width="96" height="40" rowspan="1" style="width:72pt;height:30pt;background-color:#ffffff;font-weight:bold;">${leaveHtml}</td>`;
+        const leaveText = leaveShifts.map(ls => ls.name).join('\n');
+        const leaveFg = leaveShifts[0].textColor || '#ef4444';
+        lCells.push({ c: colPtr, val: leaveText, s: getStyleId({ bold: true, fg: leaveFg, border: true, wrap: true }) });
+        lCells.push({ c: colPtr + 1, val: '', s: getStyleId({ bold: true, fg: leaveFg, border: true, wrap: true }) });
+        merges.push(`${colToLetter(colPtr)}${rIdx}:${colToLetter(colPtr + 1)}${rIdx}`);
       }
-      html += `</tr>`;
+      pushRow(lCells, 30);
     }
   }
 
-  html += `</table></body></html>`;
+  // Build XML files
+  const fontsXml = fonts.map(f =>
+    `<font>${f.bold ? '<b/>' : ''}<sz val="12"/><color rgb="${f.argb}"/><name val="PMingLiu"/></font>`
+  ).join('');
 
-  const blob = new Blob(['\uFEFF', html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const fillsXml = fills.map(fl => {
+    if (fl.type === 'none') return '<fill><patternFill patternType="none"/></fill>';
+    if (fl.type === 'gray125') return '<fill><patternFill patternType="gray125"/></fill>';
+    return `<fill><patternFill patternType="solid"><fgColor rgb="${fl.argb}"/><bgColor indexed="64"/></patternFill></fill>`;
+  }).join('');
+
+  const xfsXml = cellXfs.map(xf =>
+    `<xf numFmtId="${xf.numFmtId}" fontId="${xf.fId}" fillId="${xf.flId}" borderId="${xf.bId}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${xf.numFmtId ? ' applyNumberFormat="1"' : ''}><alignment horizontal="center" vertical="center"${xf.wrap ? ' wrapText="1"' : ''}/></xf>`
+  ).join('');
+
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="${fonts.length}">${fontsXml}</fonts>
+  <fills count="${fills.length}">${fillsXml}</fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right><top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="${cellXfs.length}">${xfsXml}</cellXfs>
+</styleSheet>`;
+
+  const colsXml = `<cols><col min="1" max="1" width="7.8" customWidth="1"/><col min="2" max="17" width="6.5" customWidth="1"/></cols>`;
+
+  const rowsXml = sheetRows.map(row => {
+    const cellsXml = row.cells.map(cell => {
+      const ref = `${colToLetter(cell.c)}${row.r}`;
+      if (cell.val === '') return `<c r="${ref}" s="${cell.s}"/>`;
+      return `<c r="${ref}" s="${cell.s}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(cell.val)}</t></is></c>`;
+    }).join('');
+    return `<row r="${row.r}" ht="${row.ht}" customHeight="1">${cellsXml}</row>`;
+  }).join('');
+
+  const mergesXml = merges.length > 0
+    ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+    : '';
+
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${colsXml}
+  <sheetData>${rowsXml}</sheetData>
+  ${mergesXml}
+</worksheet>`;
+
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="${xmlEsc(`${year}年${month + 1}月班表`)}" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+  const blob = buildZipBlobFromTextFiles({
+    '[Content_Types].xml': contentTypesXml,
+    '_rels/.rels': rootRelsXml,
+    'xl/workbook.xml': workbookXml,
+    'xl/_rels/workbook.xml.rels': workbookRelsXml,
+    'xl/styles.xml': stylesXml,
+    'xl/worksheets/sheet1.xml': sheetXml
+  });
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${year}年${month + 1}月班表.xls`;
+  a.download = `${year}年${month + 1}月班表.xlsx`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 
   if (elExcelModal) elExcelModal.classList.remove('open');
-  showToast(`📊 已匯出「${year}年${month + 1}月班表.xls」！`, 'success');
+  showToast(`📊 已匯出「${year}年${month + 1}月班表.xlsx」！`, 'success');
 }
 
 // ==========================================================================
