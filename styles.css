@@ -3338,4 +3338,204 @@ body.modal-open {
   line-height: 1;
 }
 
+/* Staff Shift Restriction Matrix Toggle Button */
+.matrix-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.matrix-toggle-btn:active {
+  transform: scale(0.92);
+}
+
+.matrix-toggle-btn.is-allowed {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--accent-success, #10b981);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.matrix-toggle-btn.is-blocked {
+  background: rgba(239, 68, 68, 0.18);
+  color: var(--accent-danger, #ef4444);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+/* Compact Auto-Schedule Shift Headcount Row */
+.auto-shift-hc-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) auto auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.auto-shift-hc-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.auto-shift-hc-field label {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  margin: 0;
+}
+
+.auto-shift-hc-field input {
+  width: 52px;
+  padding: 0.22rem 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  .auto-shift-hc-row {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+  }
+  .auto-shift-hc-inputs {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+}
+
+/* Compact 3-Column Shift Headcount Tiles */
+.auto-hc-total-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.38rem 0.55rem;
+}
+
+.auto-hc-total-box label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  margin: 0;
+}
+
+.auto-hc-total-box input {
+  width: 48px;
+  padding: 0.2rem 0.25rem;
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+
+.auto-hc-total-box span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.auto-shifts-3col-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.auto-shift-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  padding: 0.42rem 0.35rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+
+.auto-shift-tile-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auto-shift-tile-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+}
+
+.auto-shift-tile-field {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18rem;
+}
+
+.auto-shift-tile-field label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.auto-shift-tile-field input {
+  width: 34px;
+  padding: 0.18rem 0.12rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Fairness Group Shifts Grid */
+.fairness-shifts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 0.4rem;
+}
+
+.fairness-shift-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  padding: 0.32rem 0.45rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.fairness-shift-target-input {
+  width: 48px !important;
+  padding: 0.2rem 0.25rem !important;
+  font-size: 0.78rem !important;
+  text-align: center;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.fairness-shift-target-input::-webkit-outer-spin-button,
+.fairness-shift-target-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
 

@@ -296,6 +296,7 @@
     roleRestrictions: [], // Array of { role: string, shiftId: string }
     staffRestrictions: [], // Array of { staffId: string, shiftId: string }
     shiftFairness: [], // Shift IDs that must be balanced
+    fairnessGroups: [], // Array of { id, name, staffIds: [], shiftTargets: { [shiftId]: number|null } }
     activeTarget: null
   };
 
@@ -522,6 +523,7 @@ function applyParsedState(parsed) {
   state.roleRestrictions = parsed.roleRestrictions || [];
   state.staffRestrictions = Array.isArray(parsed.staffRestrictions) ? parsed.staffRestrictions : [];
   state.shiftFairness = Array.isArray(parsed.shiftFairness) ? parsed.shiftFairness : [];
+  state.fairnessGroups = Array.isArray(parsed.fairnessGroups) ? parsed.fairnessGroups : [];
   state.customShiftRequirements = parsed.customShiftRequirements || [];
 
   // 確保每位員工都有本月應休天數 (leaveQuota)
@@ -647,6 +649,7 @@ async function saveState() {
       roleRestrictions: state.roleRestrictions,
       staffRestrictions: state.staffRestrictions || [],
       shiftFairness: state.shiftFairness,
+      fairnessGroups: state.fairnessGroups || [],
       customShiftRequirements: state.customShiftRequirements || []
     };
 
@@ -3067,58 +3070,14 @@ async function saveState() {
       }
     }
 
-    // Rule 3: Staff Shift Restrictions (特定人員不能上特定班別)
-    const selStaffRestrict = document.getElementById('select-staff-restrict-staff');
-    const selStaffShift = document.getElementById('select-staff-restrict-shift');
-    const listStaffRestrict = document.getElementById('staff-restrict-list-container');
-
-    if (selStaffRestrict && selStaffShift) {
-      selStaffRestrict.innerHTML = '';
-      state.staff.forEach(st => {
-        const opt = document.createElement('option');
-        opt.value = st.id;
-        const rInit = st.role ? ` (${st.role})` : '';
-        opt.textContent = `${st.name}${rInit}`;
-        selStaffRestrict.appendChild(opt);
-      });
-
-      selStaffShift.innerHTML = '';
-      const workShifts = state.shifts.filter(s => s.id !== 'shift_off');
-      workShifts.forEach(sh => {
-        const opt = document.createElement('option');
-        opt.value = sh.id;
-        opt.textContent = `${sh.name} (${sh.code})`;
-        selStaffShift.appendChild(opt);
-      });
-    }
-
-    if (listStaffRestrict) {
-      listStaffRestrict.innerHTML = '';
-      state.staffRestrictions = Array.isArray(state.staffRestrictions) ? state.staffRestrictions : [];
-      if (state.staffRestrictions.length === 0) {
-        listStaffRestrict.innerHTML = '<span style="font-size:0.75rem;color:var(--text-muted);">尚未設定人員限制（所有人員皆可排任意班別）</span>';
-      } else {
-        state.staffRestrictions.forEach((item, idx) => {
-          const staffObj = state.staff.find(s => s.id === item.staffId);
-          const staffName = staffObj ? staffObj.name : '已刪除人員';
-          const shift = state.shifts.find(s => s.id === item.shiftId);
-          const shiftName = shift ? shift.name : '已刪除班別';
-
-          const tag = document.createElement('div');
-          tag.className = 'rule-tag-item';
-          tag.innerHTML = `
-            <span>🚫 人員 <b>${escapeHtml(staffName)}</b> 不能上 <b>${escapeHtml(shiftName)}</b></span>
-            <button type="button" class="btn-del-rule" title="移除此限制">&times;</button>
-          `;
-          tag.querySelector('.btn-del-rule').addEventListener('click', () => {
-            state.staffRestrictions.splice(idx, 1);
-            saveState();
-            renderAutoRulesModalUI();
-            showToast('已移除人員排班限制', 'info');
-          });
-          listStaffRestrict.appendChild(tag);
-        });
-      }
+    // Rule 3: Staff Shift Restrictions (矩陣設定摘要)
+    state.staffRestrictions = Array.isArray(state.staffRestrictions) ? state.staffRestrictions : [];
+    const staffRestrictBadge = document.getElementById('staff-restrict-summary-badge');
+    if (staffRestrictBadge) {
+      staffRestrictBadge.textContent = state.staffRestrictions.length === 0
+        ? '目前無限制（全員皆可上各班）'
+        : `目前共設定 ${state.staffRestrictions.length} 項不可上班限制`;
+      staffRestrictBadge.style.color = state.staffRestrictions.length > 0 ? 'var(--accent-danger)' : 'var(--text-muted)';
     }
 
     // Weekday & Weekend Minimum Headcount
@@ -3151,77 +3110,48 @@ async function saveState() {
       state.rules.holidayShiftMin = state.rules.holidayShiftMin || {};
 
       workShifts.forEach(shift => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.4rem 0.6rem;background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--radius-sm);flex-wrap:wrap;';
+        const tile = document.createElement('div');
+        tile.className = 'auto-shift-tile';
 
         const curWeekdayMin = typeof state.rules.weekdayShiftMin[shift.id] === 'number' ? state.rules.weekdayShiftMin[shift.id] : (shift.targetStaff || 1);
         const curHolidayMin = typeof state.rules.holidayShiftMin[shift.id] === 'number' ? state.rules.holidayShiftMin[shift.id] : (shift.targetStaff || 1);
+        const pStyle = getShiftPillStyle(shift);
 
-        row.innerHTML = `
-          <div style="display:flex;align-items:center;gap:0.4rem;min-width:110px;">
-            <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${shift.color};"></span>
-            <span style="font-weight:700;font-size:0.85rem;color:var(--text-primary);">${escapeHtml(shift.name)}</span>
-            <span style="font-size:0.72rem;color:var(--text-muted);">(${shift.hours}h)</span>
+        tile.innerHTML = `
+          <div class="auto-shift-tile-title" title="${escapeHtml(shift.name)}">
+            <span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${pStyle.bg};border:${pStyle.border};flex-shrink:0;"></span>
+            <span>${escapeHtml(shift.name)}</span>
           </div>
-          <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:0.35rem;">
-              <label style="font-size:0.78rem;color:var(--text-secondary);white-space:nowrap;">平日：</label>
-              <input type="number" class="form-control inp-shift-weekday-min" data-shift-id="${shift.id}" value="${curWeekdayMin}" min="0" max="30" style="width:65px;padding:0.25rem 0.4rem;font-size:0.8rem;">
-              <span style="font-size:0.72rem;color:var(--text-muted);">人</span>
+          <div class="auto-shift-tile-inputs">
+            <div class="auto-shift-tile-field">
+              <label>平</label>
+              <input type="number" class="form-control inp-shift-weekday-min" data-shift-id="${shift.id}" value="${curWeekdayMin}" min="0" max="30">
             </div>
-            <div style="display:flex;align-items:center;gap:0.35rem;">
-              <label style="font-size:0.78rem;color:var(--text-secondary);white-space:nowrap;">假日：</label>
-              <input type="number" class="form-control inp-shift-holiday-min" data-shift-id="${shift.id}" value="${curHolidayMin}" min="0" max="30" style="width:65px;padding:0.25rem 0.4rem;font-size:0.8rem;">
-              <span style="font-size:0.72rem;color:var(--text-muted);">人</span>
+            <div class="auto-shift-tile-field">
+              <label>假</label>
+              <input type="number" class="form-control inp-shift-holiday-min" data-shift-id="${shift.id}" value="${curHolidayMin}" min="0" max="30">
             </div>
           </div>
         `;
 
-        row.querySelector('.inp-shift-weekday-min').addEventListener('change', (e) => {
+        tile.querySelector('.inp-shift-weekday-min').addEventListener('change', (e) => {
           state.rules.weekdayShiftMin[shift.id] = Math.max(0, parseInt(e.target.value, 10) || 0);
           saveState();
+          updateAutoRulesBadges();
         });
 
-        row.querySelector('.inp-shift-holiday-min').addEventListener('change', (e) => {
+        tile.querySelector('.inp-shift-holiday-min').addEventListener('change', (e) => {
           state.rules.holidayShiftMin[shift.id] = Math.max(0, parseInt(e.target.value, 10) || 0);
           saveState();
+          updateAutoRulesBadges();
         });
 
-        shiftHeadcountContainer.appendChild(row);
+        shiftHeadcountContainer.appendChild(tile);
       });
     }
 
-    const fairnessContainer = document.getElementById('shift-fairness-toggles-container');
-    if (fairnessContainer) {
-      fairnessContainer.innerHTML = '';
-      const grid = document.createElement('div');
-      grid.className = 'checkbox-grid';
-      const workShifts = state.shifts.filter(s => s.id !== 'shift_off');
-
-      workShifts.forEach(shift => {
-        const label = document.createElement('label');
-        label.className = 'checkbox-label';
-        const isChecked = state.shiftFairness.includes(shift.id);
-
-        label.innerHTML = `
-          <input type="checkbox" data-shift-id="${shift.id}" ${isChecked ? 'checked' : ''}>
-          <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${shift.color};"></span>
-          <span>${escapeHtml(shift.name)} (${shift.code})</span>
-        `;
-
-        label.querySelector('input').addEventListener('change', (e) => {
-          if (e.target.checked) {
-            if (!state.shiftFairness.includes(shift.id)) state.shiftFairness.push(shift.id);
-          } else {
-            state.shiftFairness = state.shiftFairness.filter(id => id !== shift.id);
-          }
-          saveState();
-        });
-
-        grid.appendChild(label);
-      });
-      fairnessContainer.appendChild(grid);
-    }
+    renderFairnessGroupsModalUI();
+    updateAutoRulesBadges();
 
     // Rule 4: Custom Date Shift Requirements
     const selCustomShift = document.getElementById('select-custom-req-shift');
@@ -3268,107 +3198,305 @@ async function saveState() {
         });
       }
     }
+    updateAutoRulesBadges();
+  }
+
+  function updateAutoRulesBadges() {
+    const hc = state.rules.headcount || { weekdayMin: 3, weekendMin: 2 };
+    const bHc = document.getElementById('badge-rule-headcount');
+    if (bHc) bHc.textContent = `平${hc.weekdayMin ?? 3} / 假${hc.weekendMin ?? 2}人`;
+
+    const groups = Array.isArray(state.fairnessGroups) ? state.fairnessGroups : [];
+    const bFair = document.getElementById('badge-rule-fairness');
+    if (bFair) bFair.textContent = groups.length > 0 ? `${groups.length} 組分配規則` : '尚未設定組別';
+
+    const bAnti = document.getElementById('badge-rule-antipair');
+    if (bAnti) bAnti.textContent = `${(state.antiPairs || []).length} 組互斥`;
+
+    const bRole = document.getElementById('badge-rule-role-restrict');
+    if (bRole) bRole.textContent = `${(state.roleRestrictions || []).length} 項限制`;
+
+    const bCustom = document.getElementById('badge-rule-custom-req');
+    if (bCustom) bCustom.textContent = `${(state.customShiftRequirements || []).length} 項指定`;
+  }
+
+  function renderFairnessGroupsModalUI() {
+    const listEl = document.getElementById('fairness-groups-list');
+    const shiftsContainer = document.getElementById('fairness-group-shifts-container');
+    const staffContainer = document.getElementById('fairness-group-staff-container');
+    state.fairnessGroups = Array.isArray(state.fairnessGroups) ? state.fairnessGroups : [];
+
+    if (shiftsContainer) {
+      shiftsContainer.innerHTML = '';
+      state.shifts.forEach(shift => {
+        const pStyle = getShiftPillStyle(shift);
+        const item = document.createElement('div');
+        item.className = 'fairness-shift-item';
+        item.innerHTML = `
+          <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;margin:0;font-size:0.8rem;font-weight:600;min-width:0;">
+            <input type="checkbox" class="fg-shift-check" data-shift-id="${shift.id}" style="width:15px;height:15px;flex-shrink:0;">
+            <span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${pStyle.bg};border:${pStyle.border};flex-shrink:0;"></span>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(shift.name)}</span>
+          </label>
+          <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control fairness-shift-target-input fg-shift-target" data-shift-id="${shift.id}" placeholder="班數">
+        `;
+        shiftsContainer.appendChild(item);
+      });
+    }
+
+    if (staffContainer) {
+      staffContainer.innerHTML = '';
+      state.staff.forEach(staff => {
+        const lbl = document.createElement('label');
+        lbl.className = 'checkbox-label';
+        lbl.innerHTML = `
+          <input type="checkbox" class="fg-staff-check" data-staff-id="${staff.id}">
+          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${staff.color};"></span>
+          <span>${escapeHtml(staff.name)}</span>
+        `;
+        staffContainer.appendChild(lbl);
+      });
+    }
+
+    if (listEl) {
+      listEl.innerHTML = '';
+      if (state.fairnessGroups.length === 0) {
+        listEl.innerHTML = '<div style="text-align:center;padding:1.25rem;color:var(--text-muted);font-size:0.82rem;border:1px dashed var(--border-color);border-radius:var(--radius-sm);">尚未建立平均分配組別，請點擊右上角「＋ 新增組別」</div>';
+      } else {
+        state.fairnessGroups.forEach((grp, idx) => {
+          const shiftBadges = Object.entries(grp.shiftTargets || {}).map(([sId, tgt]) => {
+            const sh = state.shifts.find(s => s.id === sId);
+            if (!sh) return '';
+            const tLabel = typeof tgt === 'number' ? `${tgt}班` : '平均';
+            return `<span style="font-size:0.74rem;padding:2px 6px;border-radius:4px;background:var(--bg-subtle);border:1px solid var(--border-color);font-weight:700;">${escapeHtml(sh.name)}:${tLabel}</span>`;
+          }).filter(Boolean).join(' ');
+
+          const staffNames = (grp.staffIds || [])
+            .map(id => { const st = state.staff.find(s => s.id === id); return st ? st.name : ''; })
+            .filter(Boolean).join('、') || '未選人員';
+
+          const card = document.createElement('div');
+          card.className = 'card-embedded';
+          card.style.padding = '0.7rem 0.85rem';
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.35rem;">
+              <b style="font-size:0.88rem;color:var(--text-primary);">⚖️ ${escapeHtml(grp.name)}</b>
+              <div style="display:flex;gap:0.3rem;">
+                <button type="button" class="btn btn-icon-only btn-edit-fg" title="編輯組別" style="color:var(--accent-primary);">✏️</button>
+                <button type="button" class="btn btn-icon-only btn-del-fg" title="刪除組別" style="color:var(--accent-danger);">&times;</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:0.3rem;margin-bottom:0.35rem;">${shiftBadges || '<span style="font-size:0.74rem;color:var(--text-muted);">未選班別</span>'}</div>
+            <div style="font-size:0.75rem;color:var(--text-secondary);">人員：${escapeHtml(staffNames)}</div>
+          `;
+
+          card.querySelector('.btn-edit-fg').addEventListener('click', () => {
+            const panel = document.getElementById('fairness-group-form-panel');
+            const toggleBtn = document.getElementById('btn-toggle-fairness-form');
+            const editIdEl = document.getElementById('fairness-group-edit-id');
+            const nameEl = document.getElementById('fairness-group-name');
+            if (editIdEl) editIdEl.value = grp.id;
+            if (nameEl) nameEl.value = grp.name;
+            if (shiftsContainer) {
+              shiftsContainer.querySelectorAll('.fg-shift-check').forEach(cb => {
+                const sid = cb.dataset.shiftId;
+                cb.checked = grp.shiftTargets && Object.prototype.hasOwnProperty.call(grp.shiftTargets, sid);
+              });
+              shiftsContainer.querySelectorAll('.fg-shift-target').forEach(inp => {
+                const sid = inp.dataset.shiftId;
+                const val = grp.shiftTargets ? grp.shiftTargets[sid] : null;
+                inp.value = typeof val === 'number' ? val : '';
+              });
+            }
+            if (staffContainer) {
+              staffContainer.querySelectorAll('.fg-staff-check').forEach(cb => {
+                cb.checked = (grp.staffIds || []).includes(cb.dataset.staffId);
+              });
+            }
+            if (panel) panel.style.display = 'block';
+            if (toggleBtn) {
+              toggleBtn.textContent = '收合／取消';
+              toggleBtn.classList.remove('btn-primary');
+              toggleBtn.classList.add('btn-secondary');
+            }
+          });
+
+          card.querySelector('.btn-del-fg').addEventListener('click', () => {
+            state.fairnessGroups.splice(idx, 1);
+            saveState();
+            renderFairnessGroupsModalUI();
+            updateAutoRulesBadges();
+            showToast(`已刪除組別「${grp.name}」`, 'info');
+          });
+
+          listEl.appendChild(card);
+        });
+      }
+    }
   }
 
   // ==========================================================================
   // Auto-Scheduling Solver (依據互斥、偏好、公平性平均指派，帶入除錯設定以達成 0 異常)
   // ==========================================================================
-  function runAutoScheduler() {
-    if (!confirm('將針對當期「尚未填入班別」的日期進行智慧自動排班（已填入之班別將完整保留不覆蓋），確認繼續？')) {
-      return;
-    }
+  // ==========================================================================
+  // Staff Shift Restriction Matrix Modal (人員班別限制矩陣：✔ 可上班 / ✘ 不可上班)
+  // ==========================================================================
+  function renderStaffRestrictMatrixModal() {
+    const headerEl = document.getElementById('staff-restrict-matrix-header');
+    const bodyEl = document.getElementById('staff-restrict-matrix-body');
+    if (!headerEl || !bodyEl) return;
 
-    if (state.staff.length === 0) {
-      showToast('目前名冊中無員工，請先新增人員！', 'warning');
-      return;
-    }
+    state.staffRestrictions = Array.isArray(state.staffRestrictions) ? state.staffRestrictions : [];
 
-    const periodDays = getPeriodDays();
-    const workShifts = state.shifts.filter(s => !s.isLeave && s.hours > 0);
+    const trLabel = state.shiftDisplayLang === 'en' ? 'Shift' : '班別';
+    const blLabel = state.shiftDisplayLang === 'en' ? 'Name' : '姓名';
+    headerEl.innerHTML = `
+      <th class="col-staff diagonal-header-cell">
+        <div class="diagonal-box">
+          <span class="diagonal-tr">${trLabel}</span>
+          <span class="diagonal-bl">${blLabel}</span>
+        </div>
+      </th>
+    `;
 
-    if (workShifts.length === 0) {
-      showToast('無可排定的工作班別，請先設定班別！', 'warning');
-      return;
-    }
-
-    // 檢查是否有尚未填入班別的格子
-    let emptySlotsCount = 0;
-    state.staff.forEach(s => {
-      periodDays.forEach(d => {
-        const dateIso = formatDateIso(d);
-        const entry = getScheduleEntry(s.id, dateIso);
-        if (!entry || !entry.shiftId) {
-          emptySlotsCount++;
-        }
-      });
+    state.shifts.forEach(shift => {
+      const th = document.createElement('th');
+      th.className = 'col-shift';
+      const pStyle = getShiftPillStyle(shift);
+      const label = state.shiftDisplayLang === 'en' ? (shift.enCode || shift.code || shift.name) : shift.name;
+      th.innerHTML = `
+        <span style="display:inline-block;padding:0.18rem 0.45rem;border-radius:4px;background:${pStyle.bg};color:${pStyle.color};border:${pStyle.border};font-size:0.75rem;font-weight:700;white-space:nowrap;">
+          ${escapeHtml(label)}
+        </span>
+      `;
+      headerEl.appendChild(th);
     });
 
-    if (emptySlotsCount === 0) {
-      showToast('當期所有同仁之班別均已完整排定，無空白班表需要填入！', 'info');
-      return;
-    }
+    bodyEl.innerHTML = '';
+    state.staff.forEach(staff => {
+      const tr = document.createElement('tr');
+      const roleInitial = staff.role ? staff.role.trim().slice(0, 1) : '';
+      const roleInitialHtml = roleInitial ? `<span class="staff-role-initial">${escapeHtml(roleInitial)}</span>` : '';
+      const tdStaff = document.createElement('td');
+      tdStaff.className = 'staff-row-cell';
+      tdStaff.innerHTML = `
+        <div class="staff-info-compact">
+          <div class="staff-color-dot" style="background:${staff.color};"></div>
+          <span class="staff-name-text">${escapeHtml(staff.name)}</span>${roleInitialHtml}
+        </div>
+      `;
+      tr.appendChild(tdStaff);
+
+      state.shifts.forEach(shift => {
+        const td = document.createElement('td');
+        td.style.textAlign = 'center';
+        const isBlocked = state.staffRestrictions.some(r => r.staffId === staff.id && r.shiftId === shift.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `matrix-toggle-btn ${isBlocked ? 'is-blocked' : 'is-allowed'}`;
+        btn.textContent = isBlocked ? '✘' : '✔';
+        btn.title = isBlocked
+          ? `${staff.name} 不可上「${shift.name}」（點擊切換為可上班）`
+          : `${staff.name} 可上「${shift.name}」（點擊切換為不可上班）`;
+
+        btn.addEventListener('click', () => {
+          const idx = state.staffRestrictions.findIndex(r => r.staffId === staff.id && r.shiftId === shift.id);
+          if (idx >= 0) {
+            state.staffRestrictions.splice(idx, 1);
+            btn.className = 'matrix-toggle-btn is-allowed';
+            btn.textContent = '✔';
+          } else {
+            state.staffRestrictions.push({ staffId: staff.id, shiftId: shift.id });
+            btn.className = 'matrix-toggle-btn is-blocked';
+            btn.textContent = '✘';
+          }
+          saveState();
+          renderAutoRulesModalUI();
+        });
+
+        td.appendChild(btn);
+        tr.appendChild(td);
+      });
+
+      bodyEl.appendChild(tr);
+    });
+  }
+
+  // ==========================================================================
+  // Auto-Scheduling Solver (依據互斥、偏好、公平性平均指派，產生預覽草稿供確定/重來/取消)
+  // ==========================================================================
+  let pendingAutoScheduleDraft = null;
+
+  function generateAutoScheduleDraft(baseSchedules) {
+    const periodDays = getPeriodDays();
+    const workShifts = state.shifts.filter(s => !s.isLeave && s.hours > 0);
+    const leaveShifts = state.shifts.filter(s => s.isLeave || s.hours === 0);
+    const draftSchedules = JSON.parse(JSON.stringify(baseSchedules || {}));
+
+    const getDraftEntry = (staffId, dateIso) => {
+      const raw = draftSchedules[`${staffId}_${dateIso}`];
+      if (!raw) return null;
+      if (typeof raw === 'string') return { shiftId: raw, otHours: 0, earlyLeaveHours: 0 };
+      return {
+        shiftId: raw.shiftId,
+        otHours: Math.max(0, parseFloat(raw.otHours) || 0),
+        earlyLeaveHours: Math.max(0, parseFloat(raw.earlyLeaveHours) || 0)
+      };
+    };
 
     const maxConsecutive = state.rules.maxConsecutiveDays || 6;
     const maxDailyHours = state.rules.maxDailyHours || 12;
     const periodMaxHours = (state.rules && typeof state.rules.periodMaxHours === 'number') ? state.rules.periodMaxHours : 160;
 
-    // Initialize shift counts & hours per staff for fairness and hour balancing
     const shiftCountMap = {};
     const staffHoursMap = {};
+    const leaveCountMap = {};
     state.staff.forEach(s => {
       shiftCountMap[s.id] = {};
       staffHoursMap[s.id] = 0;
-      workShifts.forEach(sh => { shiftCountMap[s.id][sh.id] = 0; });
+      leaveCountMap[s.id] = 0;
+      state.shifts.forEach(sh => { shiftCountMap[s.id][sh.id] = 0; });
     });
 
-    // 先讀取當期現有班表，統計已排定之工時與班別次數（不覆蓋已填入之班別）
     periodDays.forEach(d => {
       const dateIso = formatDateIso(d);
       state.staff.forEach(s => {
-        const entry = getScheduleEntry(s.id, dateIso);
+        const entry = getDraftEntry(s.id, dateIso);
         if (entry && entry.shiftId) {
           const shift = state.shifts.find(sh => sh.id === entry.shiftId);
-          if (shift && !shift.isLeave && shift.hours > 0) {
+          if (shift) {
             shiftCountMap[s.id][shift.id] = (shiftCountMap[s.id][shift.id] || 0) + 1;
-            staffHoursMap[s.id] = (staffHoursMap[s.id] || 0) + (shift.hours || 0) + (entry.otHours || 0);
+            if (!shift.isLeave && shift.hours > 0) {
+              staffHoursMap[s.id] = (staffHoursMap[s.id] || 0) + (shift.hours || 0) + (entry.otHours || 0);
+            } else {
+              leaveCountMap[s.id] = (leaveCountMap[s.id] || 0) + 1;
+            }
           }
         }
       });
     });
 
-    // Helper: 檢查若某同仁在此日排入上班，是否會超過法定/設定連續上班天數 (前後雙向檢查)
     function wouldExceedConsecutive(staffId, dayIndex) {
       let streak = 1;
-      // 向前累計
       for (let i = dayIndex - 1; i >= 0; i--) {
-        const prevIso = formatDateIso(periodDays[i]);
-        const entry = getScheduleEntry(staffId, prevIso);
+        const entry = getDraftEntry(staffId, formatDateIso(periodDays[i]));
         if (entry && entry.shiftId) {
           const shift = state.shifts.find(sh => sh.id === entry.shiftId);
-          if (shift && !shift.isLeave && shift.hours > 0) {
-            streak++;
-            continue;
-          }
+          if (shift && !shift.isLeave && shift.hours > 0) { streak++; continue; }
         }
         break;
       }
-      // 向後累計 (既有已排定班別)
       for (let i = dayIndex + 1; i < periodDays.length; i++) {
-        const nextIso = formatDateIso(periodDays[i]);
-        const entry = getScheduleEntry(staffId, nextIso);
+        const entry = getDraftEntry(staffId, formatDateIso(periodDays[i]));
         if (entry && entry.shiftId) {
           const shift = state.shifts.find(sh => sh.id === entry.shiftId);
-          if (shift && !shift.isLeave && shift.hours > 0) {
-            streak++;
-            continue;
-          }
+          if (shift && !shift.isLeave && shift.hours > 0) { streak++; continue; }
         }
         break;
       }
       return streak > maxConsecutive;
     }
 
-    // Helper: 陣列隨機洗牌演算法 (Fisher-Yates)
     function shuffleArray(arr) {
       for (let i = arr.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
@@ -3376,6 +3504,78 @@ async function saveState() {
       }
       return arr;
     }
+
+    const fairLeaveIds = (state.shiftFairness || []).filter(id => leaveShifts.some(ls => ls.id === id));
+    const hasLeaveFairness = fairLeaveIds.length > 0;
+    const fairnessGroups = Array.isArray(state.fairnessGroups) ? state.fairnessGroups : [];
+
+    // 取得某員工對特定班別的組別目標班數與平均優先度
+    const getGroupShiftInfo = (staffId, shiftId) => {
+      let target = null;
+      let inGroup = false;
+      for (const grp of fairnessGroups) {
+        if ((grp.staffIds || []).includes(staffId) && grp.shiftTargets && Object.prototype.hasOwnProperty.call(grp.shiftTargets, shiftId)) {
+          inGroup = true;
+          const t = grp.shiftTargets[shiftId];
+          if (typeof t === 'number') target = t;
+          break;
+        }
+      }
+      return { inGroup, target };
+    };
+
+    // 計算每位同仁在組別中尚未滿足的假別目標總數，避免排班時把休假天數全佔滿
+    const getRemainingGroupLeaveNeed = (staffId) => {
+      let need = 0;
+      leaveShifts.forEach(ls => {
+        const info = getGroupShiftInfo(staffId, ls.id);
+        if (info.inGroup && info.target !== null) {
+          need += Math.max(0, info.target - (shiftCountMap[staffId][ls.id] || 0));
+        }
+      });
+      return need;
+    };
+
+    const getRemainingEmptyDays = (staffId, fromDayIdx) => {
+      let empty = 0;
+      for (let idx = fromDayIdx; idx < periodDays.length; idx++) {
+        const e = getDraftEntry(staffId, formatDateIso(periodDays[idx]));
+        if (!e || !e.shiftId) empty++;
+      }
+      return empty;
+    };
+    const pickFairLeaveShift = (staffId) => {
+      const restrictedIds = new Set((state.staffRestrictions || []).filter(r => r.staffId === staffId).map(r => r.shiftId));
+      const allowedLeaves = leaveShifts.filter(ls => !restrictedIds.has(ls.id));
+      const pool = allowedLeaves.length > 0 ? allowedLeaves : leaveShifts;
+
+      // 優先依組別設定的假別目標班數分配
+      const groupMatched = pool.filter(ls => getGroupShiftInfo(staffId, ls.id).inGroup);
+      if (groupMatched.length > 0) {
+        const sorted = shuffleArray([...groupMatched]).sort((a, b) => {
+          const infoA = getGroupShiftInfo(staffId, a.id);
+          const infoB = getGroupShiftInfo(staffId, b.id);
+          const cA = shiftCountMap[staffId][a.id] || 0;
+          const cB = shiftCountMap[staffId][b.id] || 0;
+          const overA = (infoA.target !== null && cA >= infoA.target) ? 1 : 0;
+          const overB = (infoB.target !== null && cB >= infoB.target) ? 1 : 0;
+          if (overA !== overB) return overA - overB;
+          const defA = infoA.target !== null ? (infoA.target - cA) : (100 - cA);
+          const defB = infoB.target !== null ? (infoB.target - cB) : (100 - cB);
+          return defB - defA;
+        });
+        return sorted[0];
+      }
+
+      if (hasLeaveFairness) {
+        const fairPool = pool.filter(ls => fairLeaveIds.includes(ls.id));
+        if (fairPool.length > 0) {
+          const sorted = shuffleArray([...fairPool]).sort((a, b) => (shiftCountMap[staffId][a.id] || 0) - (shiftCountMap[staffId][b.id] || 0));
+          return sorted[0];
+        }
+      }
+      return pool.find(s => s.id === 'shift_off') || pool[0] || { id: 'shift_off' };
+    };
 
     let newlyAssignedCount = 0;
 
@@ -3385,9 +3585,8 @@ async function saveState() {
       const isWeekend = (dayOfWeek === 0 || dayOfWeek === 6);
       const workingToday = new Set();
 
-      // 先將當日「既有已填入工作班別」的員工加入 workingToday
       state.staff.forEach(staff => {
-        const entry = getScheduleEntry(staff.id, dateIso);
+        const entry = getDraftEntry(staff.id, dateIso);
         if (entry && entry.shiftId) {
           const shift = state.shifts.find(sh => sh.id === entry.shiftId);
           if (shift && !shift.isLeave && shift.hours > 0) {
@@ -3396,98 +3595,119 @@ async function saveState() {
         }
       });
 
-      // 1. 偏好休假：僅針對「當日尚未填入班別」的員工排定
-      const staffForOffPref = shuffleArray([...state.staff]);
-      staffForOffPref.forEach(staff => {
+      // 1. 偏好休假
+      shuffleArray([...state.staff]).forEach(staff => {
         const key = `${staff.id}_${dateIso}`;
-        const entry = getScheduleEntry(staff.id, dateIso);
+        const entry = getDraftEntry(staff.id, dateIso);
         if (!entry || !entry.shiftId) {
           if (staff.offPref !== 'none' && parseInt(staff.offPref, 10) === dayOfWeek) {
-            const defaultOffShift = state.shifts.find(s => s.id === 'shift_off') || state.shifts.find(s => s.isLeave) || { id: 'shift_off' };
-            state.schedules[key] = { shiftId: defaultOffShift.id, otHours: 0 };
+            const leaveSh = pickFairLeaveShift(staff.id);
+            draftSchedules[key] = { shiftId: leaveSh.id, otHours: 0 };
+            shiftCountMap[staff.id][leaveSh.id] = (shiftCountMap[staff.id][leaveSh.id] || 0) + 1;
+            leaveCountMap[staff.id] = (leaveCountMap[staff.id] || 0) + 1;
             newlyAssignedCount++;
           }
         }
       });
 
-      // 2. 依班別需求排定上班（隨機打散順序，以隨機非固定順序選拔合格員工）
-      const dailyWorkShifts = shuffleArray([...workShifts]);
-      dailyWorkShifts.forEach(shift => {
+      // 2. 依班別需求排定上班
+      shuffleArray([...workShifts]).forEach(shift => {
         let totalTarget = isWeekend
           ? (state.rules.holidayShiftMin && typeof state.rules.holidayShiftMin[shift.id] === 'number' ? state.rules.holidayShiftMin[shift.id] : (shift.targetStaff || 1))
           : (state.rules.weekdayShiftMin && typeof state.rules.weekdayShiftMin[shift.id] === 'number' ? state.rules.weekdayShiftMin[shift.id] : (shift.targetStaff || 1));
 
         if (state.customShiftRequirements) {
           const customReq = state.customShiftRequirements.find(r => r.date === dateIso && r.shiftId === shift.id);
-          if (customReq && typeof customReq.count === 'number') {
-            totalTarget = customReq.count;
-          }
+          if (customReq && typeof customReq.count === 'number') totalTarget = customReq.count;
         }
 
-        // 計算當日該班別「既有已排定」之人數
         let alreadyAssignedForShift = 0;
         state.staff.forEach(staff => {
-          const entry = getScheduleEntry(staff.id, dateIso);
-          if (entry && entry.shiftId === shift.id) {
-            alreadyAssignedForShift++;
-          }
+          const entry = getDraftEntry(staff.id, dateIso);
+          if (entry && entry.shiftId === shift.id) alreadyAssignedForShift++;
         });
 
         const needed = Math.max(0, totalTarget - alreadyAssignedForShift);
         if (needed <= 0) return;
 
-        // 候選人篩選：嚴格確保不覆蓋已有班別，並依照所有排班除錯規則
-        const filterCandidate = (staff, strictHours = true) => {
-          const key = `${staff.id}_${dateIso}`;
-          const entry = getScheduleEntry(staff.id, dateIso);
-          if (entry && entry.shiftId) return false; // 已有排班絕對不覆蓋！
+        const filterCandidate = (staff, strictHours = true, respectGroupCap = true) => {
+          const entry = getDraftEntry(staff.id, dateIso);
+          if (entry && entry.shiftId) return false;
           if (workingToday.has(staff.id)) return false;
-
-          // 1. 排班規則：連續出勤上限 (雙向檢核)
           if (wouldExceedConsecutive(staff.id, dayIndex)) return false;
-
-          // 2. 排班規則：單日最高工時上限
           if (shift.hours > maxDailyHours) return false;
 
-          // 3. 排班規則：個人週期工時上限 / 總體上限
+          if (respectGroupCap) {
+            const gInfo = getGroupShiftInfo(staff.id, shift.id);
+            if (gInfo.inGroup && gInfo.target !== null && (shiftCountMap[staff.id][shift.id] || 0) >= gInfo.target) {
+              return false;
+            }
+          }
+
           const staffPeriodMax = (typeof staff.periodMaxHours === 'number' && staff.periodMaxHours > 0) ? staff.periodMaxHours : periodMaxHours;
           if (strictHours && (staffHoursMap[staff.id] + shift.hours > staffPeriodMax)) return false;
 
-          // 4. 排班規則：職位限制 (限制該職稱不得排此班別)
-          const restricted = state.roleRestrictions.some(r => r.role === staff.role && r.shiftId === shift.id);
-          if (restricted) return false;
+          if (state.roleRestrictions.some(r => r.role === staff.role && r.shiftId === shift.id)) return false;
+          if ((state.staffRestrictions || []).some(r => r.staffId === staff.id && r.shiftId === shift.id)) return false;
 
-          // 4.1 排班規則：個人班別限制 (特定人員不能上特定班別)
-          const staffRestricted = (state.staffRestrictions || []).some(r => r.staffId === staff.id && r.shiftId === shift.id);
-          if (staffRestricted) return false;
-
-          // 5. 排班規則：搭檔互斥衝突
-          const conflict = state.antiPairs.some(pair => {
-            if (pair[0] === staff.id && workingToday.has(pair[1])) return true;
-            if (pair[1] === staff.id && workingToday.has(pair[0])) return true;
-            return false;
-          });
+          const conflict = state.antiPairs.some(pair =>
+            (pair[0] === staff.id && workingToday.has(pair[1])) ||
+            (pair[1] === staff.id && workingToday.has(pair[0]))
+          );
           if (conflict) return false;
-
           return true;
         };
 
-        let candidates = state.staff.filter(s => filterCandidate(s, true));
-        // 若嚴格工時限制下人數不足，在符合連勤與互斥規則下適度放寬工時限制
+        // 1. 優先：符合工時上限且未超過組別設定班數上限
+        let candidates = state.staff.filter(s => filterCandidate(s, true, true));
+        // 2. 次之：放寬工時上限，但仍嚴守組別設定班數上限
         if (candidates.length < needed) {
-          candidates = state.staff.filter(s => filterCandidate(s, false));
+          candidates = state.staff.filter(s => filterCandidate(s, false, true));
+        }
+        // 3. 最後不得已才放寬組別班數上限（避免當日人力開天窗）
+        if (candidates.length < needed) {
+          const fallback = state.staff.filter(s => filterCandidate(s, false, false));
+          fallback.forEach(s => {
+            if (!candidates.some(c => c.id === s.id)) candidates.push(s);
+          });
         }
 
-        // 每次填入皆以隨機打散方式選取，同級工時與班數不依名冊順序
         shuffleArray(candidates);
         const isFairnessShift = state.shiftFairness ? state.shiftFairness.includes(shift.id) : true;
         candidates.sort((a, b) => {
+          // 1. 優先依「班別平均分配組別」與目標班數排序（未達標者絕對優先於已達標者）
+          const gA = getGroupShiftInfo(a.id, shift.id);
+          const gB = getGroupShiftInfo(b.id, shift.id);
+          if (gA.inGroup !== gB.inGroup) return gA.inGroup ? -1 : 1;
+          if (gA.inGroup && gB.inGroup) {
+            const cA = shiftCountMap[a.id][shift.id] || 0;
+            const cB = shiftCountMap[b.id][shift.id] || 0;
+            const overA = (gA.target !== null && cA >= gA.target) ? 1 : 0;
+            const overB = (gB.target !== null && cB >= gB.target) ? 1 : 0;
+            if (overA !== overB) return overA - overB;
+            if (gA.target !== null && gB.target !== null) {
+              const defA = gA.target - cA;
+              const defB = gB.target - cB;
+              if (defA !== defB) return defB - defA;
+            }
+            if (cA !== cB) return cA - cB;
+          }
+
+          // 2. 保留組別假別目標天數
+          const reserveA = getRemainingEmptyDays(a.id, dayIndex) <= getRemainingGroupLeaveNeed(a.id) ? 1 : 0;
+          const reserveB = getRemainingEmptyDays(b.id, dayIndex) <= getRemainingGroupLeaveNeed(b.id) ? 1 : 0;
+          if (reserveA !== reserveB) return reserveA - reserveB;
+
           if (isFairnessShift) {
             const countA = shiftCountMap[a.id][shift.id] || 0;
             const countB = shiftCountMap[b.id][shift.id] || 0;
             if (countA !== countB) return countA - countB;
           }
-          // 工時相近（以4小時為彈性區間）的人員隨機排序，打破名冊順序
+          if (hasLeaveFairness) {
+            const lvA = leaveCountMap[a.id] || 0;
+            const lvB = leaveCountMap[b.id] || 0;
+            if (lvA !== lvB) return lvB - lvA; // 休假較多者優先排上班，平衡休假天數
+          }
           const tierA = Math.floor((staffHoursMap[a.id] || 0) / 4);
           const tierB = Math.floor((staffHoursMap[b.id] || 0) / 4);
           if (tierA !== tierB) return tierA - tierB;
@@ -3496,7 +3716,7 @@ async function saveState() {
 
         for (let i = 0; i < needed && i < candidates.length; i++) {
           const chosen = candidates[i];
-          state.schedules[`${chosen.id}_${dateIso}`] = { shiftId: shift.id, otHours: 0 };
+          draftSchedules[`${chosen.id}_${dateIso}`] = { shiftId: shift.id, otHours: 0 };
           workingToday.add(chosen.id);
           shiftCountMap[chosen.id][shift.id] = (shiftCountMap[chosen.id][shift.id] || 0) + 1;
           staffHoursMap[chosen.id] = (staffHoursMap[chosen.id] || 0) + (shift.hours || 0);
@@ -3504,28 +3724,30 @@ async function saveState() {
         }
       });
 
-      // 2.1 平日/假日最低上班人數要求 (Headcount Rules)
+      // 2.1 平日/假日最低上班人數要求
       const headcountRules = state.rules.headcount || { weekdayMin: 3, weekendMin: 2, customDates: [] };
       let requiredMin = isWeekend ? (headcountRules.weekendMin ?? 2) : (headcountRules.weekdayMin ?? 3);
       if (headcountRules.customDates) {
         const customMatch = headcountRules.customDates.find(c => c.date === dateIso);
-        if (customMatch && typeof customMatch.min === 'number') {
-          requiredMin = customMatch.min;
-        }
+        if (customMatch && typeof customMatch.min === 'number') requiredMin = customMatch.min;
       }
 
       if (workingToday.size < requiredMin) {
         const remainingStaff = state.staff.filter(staff => {
-          const key = `${staff.id}_${dateIso}`;
-          const entry = getScheduleEntry(staff.id, dateIso);
-          if (entry && entry.shiftId) return false; // 已有排班不覆蓋
+          const entry = getDraftEntry(staff.id, dateIso);
+          if (entry && entry.shiftId) return false;
           if (workingToday.has(staff.id)) return false;
           if (wouldExceedConsecutive(staff.id, dayIndex)) return false;
           return true;
         });
 
-        shuffleArray(remainingStaff);
-        remainingStaff.sort((a, b) => {
+        shuffleArray(remainingStaff).sort((a, b) => {
+          const reserveA = getRemainingEmptyDays(a.id, dayIndex) <= getRemainingGroupLeaveNeed(a.id) ? 1 : 0;
+          const reserveB = getRemainingEmptyDays(b.id, dayIndex) <= getRemainingGroupLeaveNeed(b.id) ? 1 : 0;
+          if (reserveA !== reserveB) return reserveA - reserveB;
+          if (hasLeaveFairness && (leaveCountMap[a.id] || 0) !== (leaveCountMap[b.id] || 0)) {
+            return (leaveCountMap[b.id] || 0) - (leaveCountMap[a.id] || 0);
+          }
           const tierA = Math.floor((staffHoursMap[a.id] || 0) / 4);
           const tierB = Math.floor((staffHoursMap[b.id] || 0) / 4);
           if (tierA !== tierB) return tierA - tierB;
@@ -3534,24 +3756,33 @@ async function saveState() {
 
         for (const candidate of remainingStaff) {
           if (workingToday.size >= requiredMin) break;
-
-          const availableShifts = shuffleArray([...workShifts]);
-          const availableShift = availableShifts.find(shift => {
-            const restricted = state.roleRestrictions.some(r => r.role === candidate.role && r.shiftId === shift.id);
-            if (restricted) return false;
-            const staffRestricted = (state.staffRestrictions || []).some(r => r.staffId === candidate.id && r.shiftId === shift.id);
-            if (staffRestricted) return false;
-            const conflict = state.antiPairs.some(pair => {
-              if (pair[0] === candidate.id && workingToday.has(pair[1])) return true;
-              if (pair[1] === candidate.id && workingToday.has(pair[0])) return true;
-              return false;
-            });
-            if (conflict) return false;
-            return true;
+          const validShifts = shuffleArray([...workShifts]).filter(shift => {
+            if (state.roleRestrictions.some(r => r.role === candidate.role && r.shiftId === shift.id)) return false;
+            if ((state.staffRestrictions || []).some(r => r.staffId === candidate.id && r.shiftId === shift.id)) return false;
+            const conflict = state.antiPairs.some(pair =>
+              (pair[0] === candidate.id && workingToday.has(pair[1])) ||
+              (pair[1] === candidate.id && workingToday.has(pair[0]))
+            );
+            return !conflict;
           });
+          // 補齊最低人數時同樣優先選擇該同仁組別內尚未達標的班別（已達標者排到最後）
+          validShifts.sort((a, b) => {
+            const gA = getGroupShiftInfo(candidate.id, a.id);
+            const gB = getGroupShiftInfo(candidate.id, b.id);
+            const cA = shiftCountMap[candidate.id][a.id] || 0;
+            const cB = shiftCountMap[candidate.id][b.id] || 0;
+            const overA = (gA.inGroup && gA.target !== null && cA >= gA.target) ? 1 : 0;
+            const overB = (gB.inGroup && gB.target !== null && cB >= gB.target) ? 1 : 0;
+            if (overA !== overB) return overA - overB;
+            if (gA.inGroup !== gB.inGroup) return gA.inGroup ? -1 : 1;
+            const defA = (gA.inGroup && gA.target !== null) ? (gA.target - cA) : (gA.inGroup ? 50 - cA : -cA);
+            const defB = (gB.inGroup && gB.target !== null) ? (gB.target - cB) : (gB.inGroup ? 50 - cB : -cB);
+            return defB - defA;
+          });
+          const availableShift = validShifts[0];
 
           if (availableShift) {
-            state.schedules[`${candidate.id}_${dateIso}`] = { shiftId: availableShift.id, otHours: 0 };
+            draftSchedules[`${candidate.id}_${dateIso}`] = { shiftId: availableShift.id, otHours: 0 };
             workingToday.add(candidate.id);
             shiftCountMap[candidate.id][availableShift.id] = (shiftCountMap[candidate.id][availableShift.id] || 0) + 1;
             staffHoursMap[candidate.id] = (staffHoursMap[candidate.id] || 0) + (availableShift.hours || 0);
@@ -3560,27 +3791,119 @@ async function saveState() {
         }
       }
 
-      // 3. 當日「仍完全無排班（空白）」之同仁，指派預設休假 (絕不覆蓋任何既有已排定班別)
-      const staffForRemainingOff = shuffleArray([...state.staff]);
-      staffForRemainingOff.forEach(staff => {
+      // 3. 剩餘空白指派休假
+      shuffleArray([...state.staff]).forEach(staff => {
         const key = `${staff.id}_${dateIso}`;
-        const entry = getScheduleEntry(staff.id, dateIso);
+        const entry = getDraftEntry(staff.id, dateIso);
         if (!entry || !entry.shiftId) {
-          const defaultOffShift = state.shifts.find(s => s.id === 'shift_off') || state.shifts.find(s => s.isLeave) || { id: 'shift_off' };
-          state.schedules[key] = { shiftId: defaultOffShift.id, otHours: 0 };
+          const leaveSh = pickFairLeaveShift(staff.id);
+          draftSchedules[key] = { shiftId: leaveSh.id, otHours: 0 };
+          shiftCountMap[staff.id][leaveSh.id] = (shiftCountMap[staff.id][leaveSh.id] || 0) + 1;
+          leaveCountMap[staff.id] = (leaveCountMap[staff.id] || 0) + 1;
           newlyAssignedCount++;
         }
       });
     });
 
-    saveState();
-    renderAll();
-    const violationsAfter = getAllViolations();
-    if (violationsAfter.length === 0) {
-      showToast(`✨ 智慧自動排班完成！已填補 ${newlyAssignedCount} 格未排班天數，既有排定班別完整保留，且零異常完全合規！`, 'success');
-    } else {
-      showToast(`✨ 智慧自動排班完成！已填補 ${newlyAssignedCount} 格未排班天數，既有班別完整保留（目前檢測到 ${violationsAfter.length} 項需微調）。`, 'info');
+    return { draftSchedules, newlyAssignedCount, shiftCountMap };
+  }
+
+  function openAutoPreviewModal(draftResult) {
+    const modal = document.getElementById('modal-auto-preview');
+    const headerEl = document.getElementById('auto-preview-header');
+    const bodyEl = document.getElementById('auto-preview-body');
+    const summaryEl = document.getElementById('auto-preview-summary');
+    if (!modal || !headerEl || !bodyEl) return;
+
+    if (summaryEl) {
+      summaryEl.innerHTML = `已保留原有班別，本次亂數填入 <b>${draftResult.newlyAssignedCount}</b> 格空白班表。各同仁本週期班別總數如下（若不滿意可點「重來」）：`;
     }
+
+    const trShiftLabel = state.shiftDisplayLang === 'en' ? 'Shift' : '班別';
+    const blNameLabel = state.shiftDisplayLang === 'en' ? 'Name' : '姓名';
+    headerEl.innerHTML = `
+      <th class="col-staff diagonal-header-cell">
+        <div class="diagonal-box">
+          <span class="diagonal-tr">${trShiftLabel}</span>
+          <span class="diagonal-bl">${blNameLabel}</span>
+        </div>
+      </th>
+    `;
+
+    state.shifts.forEach(shift => {
+      const th = document.createElement('th');
+      th.className = 'col-shift';
+      const pStyle = getShiftPillStyle(shift);
+      const label = state.shiftDisplayLang === 'en' ? (shift.enCode || shift.code || shift.name) : shift.name;
+      th.innerHTML = `
+        <span style="display:inline-block;padding:0.18rem 0.5rem;border-radius:4px;background:${pStyle.bg};color:${pStyle.color};border:${pStyle.border};font-size:0.75rem;font-weight:700;white-space:nowrap;">
+          ${escapeHtml(label)}
+        </span>
+      `;
+      headerEl.appendChild(th);
+    });
+
+    bodyEl.innerHTML = '';
+    state.staff.forEach(staff => {
+      const tr = document.createElement('tr');
+      const roleInitial = staff.role ? staff.role.trim().slice(0, 1) : '';
+      const roleInitialHtml = roleInitial ? `<span class="staff-role-initial">${escapeHtml(roleInitial)}</span>` : '';
+
+      // 此處名字不可拖曳順序（無拖曳手把）
+      const tdStaff = document.createElement('td');
+      tdStaff.className = 'staff-row-cell';
+      tdStaff.innerHTML = `
+        <div class="staff-info-compact">
+          <div class="staff-color-dot" style="background:${staff.color};"></div>
+          <span class="staff-name-text">${escapeHtml(staff.name)}</span>${roleInitialHtml}
+        </div>
+      `;
+      tr.appendChild(tdStaff);
+
+      state.shifts.forEach(shift => {
+        const count = (draftResult.shiftCountMap[staff.id] && draftResult.shiftCountMap[staff.id][shift.id]) || 0;
+        const td = document.createElement('td');
+        td.className = 'stats-count-cell';
+        td.innerHTML = `<span class="stats-count-badge ${count > 0 ? 'has-count' : ''}">${count}</span>`;
+        tr.appendChild(td);
+      });
+
+      bodyEl.appendChild(tr);
+    });
+
+    modal.classList.add('open');
+  }
+
+  function runAutoScheduler() {
+    if (state.staff.length === 0) {
+      showToast('目前名冊中無員工，請先新增人員！', 'warning');
+      return;
+    }
+
+    const periodDays = getPeriodDays();
+    const workShifts = state.shifts.filter(s => !s.isLeave && s.hours > 0);
+    if (workShifts.length === 0) {
+      showToast('無可排定的工作班別，請先設定班別！', 'warning');
+      return;
+    }
+
+    let emptySlotsCount = 0;
+    state.staff.forEach(s => {
+      periodDays.forEach(d => {
+        const entry = getScheduleEntry(s.id, formatDateIso(d));
+        if (!entry || !entry.shiftId) emptySlotsCount++;
+      });
+    });
+
+    if (emptySlotsCount === 0) {
+      showToast('當期所有同仁之班別均已完整排定，無空白班表需要填入！', 'info');
+      return;
+    }
+
+    const baseSchedules = JSON.parse(JSON.stringify(state.schedules || {}));
+    const draftResult = generateAutoScheduleDraft(baseSchedules);
+    pendingAutoScheduleDraft = { baseSchedules, draftResult };
+    openAutoPreviewModal(draftResult);
   }
 
   // ==========================================================================
@@ -5154,30 +5477,159 @@ async function importExcelSchedule(file) {
       });
     }
 
-    // Add Staff Restriction (特定人員不能上特定班別)
-    const btnAddStaffRestrict = document.getElementById('btn-add-staff-restrict');
-    if (btnAddStaffRestrict) {
-      btnAddStaffRestrict.addEventListener('click', () => {
-        const staffId = document.getElementById('select-staff-restrict-staff').value;
-        const shiftId = document.getElementById('select-staff-restrict-shift').value;
-        if (!staffId || !shiftId) return;
+    // Open Auto-Rules Sub-Modals
+    const bindSubModal = (btnId, modalId, onOpen) => {
+      const btn = document.getElementById(btnId);
+      const modal = document.getElementById(modalId);
+      if (btn && modal) {
+        btn.addEventListener('click', () => {
+          if (typeof onOpen === 'function') onOpen();
+          modal.classList.add('open');
+        });
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) modal.classList.remove('open');
+        });
+      }
+    };
+    bindSubModal('btn-open-rule-headcount', 'modal-rule-headcount', renderAutoRulesModalUI);
+    bindSubModal('btn-open-rule-fairness', 'modal-rule-fairness', renderFairnessGroupsModalUI);
+    bindSubModal('btn-open-rule-antipair', 'modal-rule-antipair', renderAutoRulesModalUI);
+    bindSubModal('btn-open-rule-role-restrict', 'modal-rule-role-restrict', renderAutoRulesModalUI);
+    bindSubModal('btn-open-rule-custom-req', 'modal-rule-custom-req', renderAutoRulesModalUI);
 
-        state.staffRestrictions = Array.isArray(state.staffRestrictions) ? state.staffRestrictions : [];
-        const exists = state.staffRestrictions.some(r => r.staffId === staffId && r.shiftId === shiftId);
-        if (exists) {
-          showToast('此人員班別限制已存在！', 'warning');
-          return;
+    // Fairness Group Form Toggle & Save
+    const btnToggleFairnessForm = document.getElementById('btn-toggle-fairness-form');
+    const fairnessFormPanel = document.getElementById('fairness-group-form-panel');
+    const resetFairnessForm = () => {
+      const editIdEl = document.getElementById('fairness-group-edit-id');
+      const nameEl = document.getElementById('fairness-group-name');
+      if (editIdEl) editIdEl.value = '';
+      if (nameEl) nameEl.value = '';
+      if (fairnessFormPanel) {
+        fairnessFormPanel.querySelectorAll('.fg-shift-check, .fg-staff-check').forEach(cb => { cb.checked = false; });
+        fairnessFormPanel.querySelectorAll('.fg-shift-target').forEach(inp => { inp.value = ''; });
+        fairnessFormPanel.style.display = 'none';
+      }
+      if (btnToggleFairnessForm) {
+        btnToggleFairnessForm.textContent = '＋ 新增組別';
+        btnToggleFairnessForm.classList.remove('btn-secondary');
+        btnToggleFairnessForm.classList.add('btn-primary');
+      }
+    };
+    if (btnToggleFairnessForm && fairnessFormPanel) {
+      btnToggleFairnessForm.addEventListener('click', () => {
+        const isOpen = fairnessFormPanel.style.display !== 'none';
+        if (isOpen) {
+          resetFairnessForm();
+        } else {
+          resetFairnessForm();
+          fairnessFormPanel.style.display = 'block';
+          btnToggleFairnessForm.textContent = '收合／取消';
+          btnToggleFairnessForm.classList.remove('btn-primary');
+          btnToggleFairnessForm.classList.add('btn-secondary');
+          const nameEl = document.getElementById('fairness-group-name');
+          if (nameEl) nameEl.focus();
         }
-        state.staffRestrictions.push({ staffId, shiftId });
-        saveState();
-        renderAutoRulesModalUI();
-        const staffObj = state.staff.find(s => s.id === staffId);
-        const shiftObj = state.shifts.find(s => s.id === shiftId);
-        const staffName = staffObj ? staffObj.name : '人員';
-        const shiftName = shiftObj ? shiftObj.name : '班別';
-        showToast(`已新增限制：${staffName} 不能上「${shiftName}」`, 'success');
       });
     }
+    const btnSaveFairnessGroup = document.getElementById('btn-save-fairness-group');
+    if (btnSaveFairnessGroup) {
+      btnSaveFairnessGroup.addEventListener('click', () => {
+        const name = (document.getElementById('fairness-group-name')?.value || '').trim();
+        if (!name) { showToast('請輸入組別名稱！', 'warning'); return; }
+
+        const shiftTargets = {};
+        document.querySelectorAll('#fairness-group-shifts-container .fg-shift-check:checked').forEach(cb => {
+          const sid = cb.dataset.shiftId;
+          const inp = document.querySelector(`#fairness-group-shifts-container .fg-shift-target[data-shift-id="${sid}"]`);
+          const raw = inp ? inp.value.trim() : '';
+          shiftTargets[sid] = raw !== '' ? Math.max(0, parseInt(raw, 10) || 0) : null;
+        });
+        if (Object.keys(shiftTargets).length === 0) {
+          showToast('請至少勾選一個適用班別！', 'warning');
+          return;
+        }
+
+        const staffIds = [];
+        document.querySelectorAll('#fairness-group-staff-container .fg-staff-check:checked').forEach(cb => {
+          staffIds.push(cb.dataset.staffId);
+        });
+        if (staffIds.length === 0) {
+          showToast('請至少勾選一位適用人員！', 'warning');
+          return;
+        }
+
+        state.fairnessGroups = Array.isArray(state.fairnessGroups) ? state.fairnessGroups : [];
+        const editId = document.getElementById('fairness-group-edit-id')?.value || '';
+        if (editId) {
+          const existing = state.fairnessGroups.find(g => g.id === editId);
+          if (existing) {
+            existing.name = name;
+            existing.shiftTargets = shiftTargets;
+            existing.staffIds = staffIds;
+          }
+          showToast(`已更新組別「${name}」`, 'success');
+        } else {
+          state.fairnessGroups.push({ id: `fg_${Date.now()}`, name, shiftTargets, staffIds });
+          showToast(`已新增組別「${name}」`, 'success');
+        }
+        resetFairnessForm();
+        saveState();
+        renderFairnessGroupsModalUI();
+        updateAutoRulesBadges();
+      });
+    }
+
+    // Open Staff Restriction Matrix Modal
+    const btnOpenStaffRestrictMatrix = document.getElementById('btn-open-staff-restrict-matrix');
+    const elStaffRestrictMatrixModal = document.getElementById('modal-staff-restrict-matrix');
+    if (btnOpenStaffRestrictMatrix && elStaffRestrictMatrixModal) {
+      btnOpenStaffRestrictMatrix.addEventListener('click', () => {
+        renderStaffRestrictMatrixModal();
+        elStaffRestrictMatrixModal.classList.add('open');
+      });
+      elStaffRestrictMatrixModal.addEventListener('click', (e) => {
+        if (e.target === elStaffRestrictMatrixModal) elStaffRestrictMatrixModal.classList.remove('open');
+      });
+    }
+
+    // Auto-Schedule Preview Modal (確定 / 重來 / 取消)
+    const elAutoPreviewModal = document.getElementById('modal-auto-preview');
+    const closeAutoPreview = () => {
+      if (elAutoPreviewModal) elAutoPreviewModal.classList.remove('open');
+      pendingAutoScheduleDraft = null;
+    };
+    const btnAutoPreviewConfirm = document.getElementById('btn-auto-preview-confirm');
+    const btnAutoPreviewRetry = document.getElementById('btn-auto-preview-retry');
+    const btnAutoPreviewCancel = document.getElementById('btn-auto-preview-cancel');
+    const btnAutoPreviewCloseX = document.getElementById('btn-auto-preview-close-x');
+
+    if (btnAutoPreviewConfirm) {
+      btnAutoPreviewConfirm.addEventListener('click', async () => {
+        if (!pendingAutoScheduleDraft) { closeAutoPreview(); return; }
+        const { draftResult } = pendingAutoScheduleDraft;
+        state.schedules = draftResult.draftSchedules;
+        closeAutoPreview();
+        renderAll();
+        await saveState();
+        const violationsAfter = getAllViolations();
+        if (violationsAfter.length === 0) {
+          showToast(`✨ 智慧自動排班已代入！共填補 ${draftResult.newlyAssignedCount} 格，零異常完全合規！`, 'success');
+        } else {
+          showToast(`✨ 智慧自動排班已代入！共填補 ${draftResult.newlyAssignedCount} 格（目前檢測到 ${violationsAfter.length} 項需微調）。`, 'info');
+        }
+      });
+    }
+    if (btnAutoPreviewRetry) {
+      btnAutoPreviewRetry.addEventListener('click', () => {
+        if (!pendingAutoScheduleDraft) return;
+        const nextDraft = generateAutoScheduleDraft(pendingAutoScheduleDraft.baseSchedules);
+        pendingAutoScheduleDraft.draftResult = nextDraft;
+        openAutoPreviewModal(nextDraft);
+      });
+    }
+    if (btnAutoPreviewCancel) btnAutoPreviewCancel.addEventListener('click', closeAutoPreview);
+    if (btnAutoPreviewCloseX) btnAutoPreviewCloseX.addEventListener('click', closeAutoPreview);
 
     // Add Custom Date Shift Headcount Requirement
     const btnAddCustomReq = document.getElementById('btn-add-custom-req');
@@ -5841,6 +6293,7 @@ async function importExcelSchedule(file) {
           roleRestrictions: state.roleRestrictions,
           staffRestrictions: state.staffRestrictions || [],
           shiftFairness: state.shiftFairness,
+          fairnessGroups: state.fairnessGroups || [],
           otMultiplier: state.otMultiplier,
           shiftDisplayLang: state.shiftDisplayLang,
           exportedAt: new Date().toISOString()
@@ -5902,6 +6355,7 @@ async function importExcelSchedule(file) {
             if (imported.roleRestrictions) state.roleRestrictions = imported.roleRestrictions;
             if (imported.staffRestrictions) state.staffRestrictions = imported.staffRestrictions;
             if (imported.shiftFairness) state.shiftFairness = imported.shiftFairness;
+            if (imported.fairnessGroups) state.fairnessGroups = imported.fairnessGroups;
             if (typeof imported.otMultiplier === 'number') state.otMultiplier = imported.otMultiplier;
             if (imported.shiftDisplayLang) state.shiftDisplayLang = imported.shiftDisplayLang;
 

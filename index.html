@@ -719,124 +719,37 @@
         <button class="btn btn-icon-only modal-close-btn" data-close="modal-auto-rules">&times;</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;">
-          <span style="font-size:0.875rem;font-weight:700;color:var(--text-primary);">📋 排班約束規則設定</span>
-          <span style="font-size:0.72rem;color:var(--text-muted);">（自動排班時嚴格遵守）</span>
-        </div>
-
-        <!-- Rule: Weekday & Weekend Minimum Headcount -->
-        <div class="card-embedded">
-          <h4 style="font-size:0.875rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;">
-            👥 平日與假日最低人力設定
-          </h4>
-          <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:0.6rem;">
-            自動排班時，系統將確保每日各班別與總出勤人數達到設定標準，並同時帶入除錯約束（防超時、防連勤、防互斥），使產出班表零異常。
-          </p>
-          <div style="display:flex;gap:1.25rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;padding-bottom:0.6rem;border-bottom:1px dashed var(--border-color);">
-            <div style="display:flex;align-items:center;gap:0.45rem;">
-              <label for="auto-rule-weekday-headcount" style="font-size:0.825rem;color:var(--text-secondary);">平日總最低：</label>
-              <input type="number" id="auto-rule-weekday-headcount" class="form-control" value="3" min="0" max="50" style="width:75px;">
-              <span style="font-size:0.75rem;color:var(--text-muted);">人以上</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:0.45rem;">
-              <label for="auto-rule-holiday-headcount" style="font-size:0.825rem;color:var(--text-secondary);">假日總最低：</label>
-              <input type="number" id="auto-rule-holiday-headcount" class="form-control" value="2" min="0" max="50" style="width:75px;">
-              <span style="font-size:0.75rem;color:var(--text-muted);">人以上</span>
-            </div>
-          </div>
-
-          <div style="margin-top:0.4rem;">
-            <div style="font-size:0.82rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;display:flex;align-items:center;justify-content:space-between;">
-              <span>📌 各班別平日與假日最低出勤人數</span>
-              <span style="font-size:0.72rem;color:var(--text-muted);font-weight:normal;">(設定個別班別人數要求)</span>
-            </div>
-            <div id="auto-shifts-headcount-container" style="display:flex;flex-direction:column;gap:0.45rem;">
-              <!-- Dynamically populated from state.shifts in JS -->
-            </div>
-          </div>
-        </div>
-
-        <hr style="border:0;border-top:1px solid var(--border-color);">
-
-        <!-- Rule: Shift Fairness Balancing -->
-        <div class="card-embedded">
-          <h4 style="font-size:0.875rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;">
-            ⚖️ 班別平均分配設定 (選擇要平均分配的班別)
-          </h4>
-          <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:0.6rem;">
-            勾選之班別將在自動排班時，由系統盡可能平均分派給所有同仁，確保出勤次數公平。
-          </p>
-          <div id="shift-fairness-toggles-container"></div>
-        </div>
-
-        <hr style="border:0;border-top:1px solid var(--border-color);">
-
-        <!-- Rule 1: Anti-pairing -->
-        <div class="card-embedded">
-          <h4 style="font-size:0.875rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;">
-            🚫 人員互斥規則 (誰和誰不能同天上班)
-          </h4>
-          <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
-            <select id="select-antipair-a" class="form-control" style="flex:1;min-width:120px;"></select>
-            <span style="font-size:0.8rem;color:var(--text-muted);font-weight:700;">與</span>
-            <select id="select-antipair-b" class="form-control" style="flex:1;min-width:120px;"></select>
-            <button id="btn-add-antipair" class="btn btn-secondary" style="font-size:0.8rem;">＋ 加入互斥</button>
-          </div>
-          <div id="antipair-list-container" style="margin-top:0.6rem;display:flex;flex-direction:column;gap:0.35rem;"></div>
-        </div>
-
-        <hr style="border:0;border-top:1px solid var(--border-color);">
-
-        <!-- Rule 2: Role Shift Restrictions -->
-        <div class="card-embedded">
-          <h4 style="font-size:0.875rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;">
-            🔒 職稱班別限制 (特定職稱不可上特定班別)
-          </h4>
-          <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
-            <select id="select-role-restrict-role" class="form-control" style="flex:1;min-width:120px;"></select>
-            <span style="font-size:0.8rem;color:var(--accent-danger);font-weight:700;">不能上</span>
-            <select id="select-role-restrict-shift" class="form-control" style="flex:1;min-width:120px;"></select>
-            <button id="btn-add-role-restrict" class="btn btn-secondary" style="font-size:0.8rem;">＋ 加入限制</button>
-          </div>
-          <div id="role-restrict-list-container" style="margin-top:0.6rem;display:flex;flex-direction:column;gap:0.35rem;"></div>
-        </div>
-
-        <hr style="border:0;border-top:1px solid var(--border-color);">
-
-        <!-- Rule 3: Staff Shift Restrictions (特定人員不能上特定班別) -->
-        <div class="card-embedded">
-          <h4 style="font-size:0.875rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;">
-            🚫 人員班別限制 (特定人員不能上特定班別)
-          </h4>
-          <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
-            <select id="select-staff-restrict-staff" class="form-control" style="flex:1;min-width:120px;"></select>
-            <span style="font-size:0.8rem;color:var(--accent-danger);font-weight:700;">不能上</span>
-            <select id="select-staff-restrict-shift" class="form-control" style="flex:1;min-width:120px;"></select>
-            <button id="btn-add-staff-restrict" class="btn btn-secondary" style="font-size:0.8rem;">＋ 加入限制</button>
-          </div>
-          <div id="staff-restrict-list-container" style="margin-top:0.6rem;display:flex;flex-direction:column;gap:0.35rem;"></div>
-        </div>
-
-        <hr style="border:0;border-top:1px solid var(--border-color);">
-
-        <!-- Rule 4: Custom Date Shift Headcount Requirement -->
-        <div class="card-embedded">
-          <h4 style="font-size:0.875rem;font-weight:700;color:var(--text-primary);margin-bottom:0.4rem;">
-            📅 指定時間人力
-          </h4>
-          <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:0.6rem;">
-            自動排班時，系統將優先依照此指定日期的班別人數進行排班（未指定則依班別預設目標人數）。
-          </p>
-          <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
-            <input type="date" id="input-custom-req-date" class="form-control" style="width:145px;font-size:0.8rem;">
-            <select id="select-custom-req-shift" class="form-control" style="flex:1;min-width:110px;font-size:0.8rem;"></select>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <input type="number" id="input-custom-req-count" class="form-control" value="2" min="0" max="50" style="width:65px;font-size:0.8rem;">
-              <span style="font-size:0.8rem;color:var(--text-secondary);">人</span>
-            </div>
-            <button id="btn-add-custom-req" class="btn btn-secondary" style="font-size:0.8rem;">＋ 加入需求</button>
-          </div>
-          <div id="custom-req-list-container" style="margin-top:0.6rem;display:flex;flex-direction:column;gap:0.35rem;"></div>
+        <div class="settings-actions-grid" style="gap:0.65rem;">
+          <button type="button" id="btn-open-rule-headcount" class="btn btn-secondary settings-grid-btn">
+            <span>👥</span>
+            <span>平日與假日最低人力</span>
+            <small id="badge-rule-headcount" style="font-size:0.7rem;color:var(--text-muted);font-weight:500;">設定每日與各班別人數</small>
+          </button>
+          <button type="button" id="btn-open-rule-fairness" class="btn btn-secondary settings-grid-btn">
+            <span>⚖️</span>
+            <span>班別平均分配組別</span>
+            <small id="badge-rule-fairness" style="font-size:0.7rem;color:var(--text-muted);font-weight:500;">尚未設定組別</small>
+          </button>
+          <button type="button" id="btn-open-rule-antipair" class="btn btn-secondary settings-grid-btn">
+            <span>🚫</span>
+            <span>人員互斥規則</span>
+            <small id="badge-rule-antipair" style="font-size:0.7rem;color:var(--text-muted);font-weight:500;">0 組互斥</small>
+          </button>
+          <button type="button" id="btn-open-rule-role-restrict" class="btn btn-secondary settings-grid-btn">
+            <span>🔒</span>
+            <span>職稱班別限制</span>
+            <small id="badge-rule-role-restrict" style="font-size:0.7rem;color:var(--text-muted);font-weight:500;">0 項限制</small>
+          </button>
+          <button type="button" id="btn-open-staff-restrict-matrix" class="btn btn-secondary settings-grid-btn">
+            <span>📋</span>
+            <span>人員班別限制</span>
+            <small id="staff-restrict-summary-badge" style="font-size:0.7rem;color:var(--text-muted);font-weight:500;">目前無限制</small>
+          </button>
+          <button type="button" id="btn-open-rule-custom-req" class="btn btn-secondary settings-grid-btn">
+            <span>📅</span>
+            <span>指定時間人力</span>
+            <small id="badge-rule-custom-req" style="font-size:0.7rem;color:var(--text-muted);font-weight:500;">0 項指定</small>
+          </button>
         </div>
       </div>
       <div class="modal-footer" style="flex-wrap:wrap;justify-content:space-between;gap:0.5rem;">
@@ -1152,6 +1065,229 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary modal-close-btn" data-close="modal-settings">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Staff Shift Restriction Matrix (人員班別限制矩陣)
+       ========================================================================== -->
+  <div id="modal-staff-restrict-matrix" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-staff-restrict-matrix-title">
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <h3 id="modal-staff-restrict-matrix-title">🚫 人員班別限制設定</h3>
+        <button class="btn btn-icon-only modal-close-btn" data-close="modal-staff-restrict-matrix">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.75rem;">
+          點擊交叉儲存格切換狀態：<b style="color:var(--accent-success);">✔ 可上該班</b> ／ <b style="color:var(--accent-danger);">✘ 不可上該班</b>
+        </p>
+        <div class="schedule-table-wrapper" style="max-height:60vh;">
+          <table class="schedule-table compact-table" id="table-staff-restrict-matrix">
+            <thead>
+              <tr id="staff-restrict-matrix-header"></tr>
+            </thead>
+            <tbody id="staff-restrict-matrix-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary modal-close-btn" data-close="modal-staff-restrict-matrix">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Auto-Schedule Result Preview (自動排班結果預覽：確定／重來／取消)
+       ========================================================================== -->
+  <div id="modal-auto-preview" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-auto-preview-title">
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <h3 id="modal-auto-preview-title">⚡ 自動排班結果預覽（各人班別班數）</h3>
+        <button class="btn btn-icon-only" id="btn-auto-preview-close-x">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="auto-preview-summary" style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:0.75rem;">
+          預覽各同仁本週期各班別總班數（包含既有已排班別與本次亂數填入結果）：
+        </div>
+        <div class="schedule-table-wrapper" style="max-height:58vh;">
+          <table class="schedule-table compact-table" id="table-auto-preview">
+            <thead>
+              <tr id="auto-preview-header"></tr>
+            </thead>
+            <tbody id="auto-preview-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:flex-end;gap:0.6rem;flex-wrap:wrap;">
+        <button type="button" id="btn-auto-preview-cancel" class="btn btn-secondary">取消</button>
+        <button type="button" id="btn-auto-preview-retry" class="btn btn-secondary">🔄 重來</button>
+        <button type="button" id="btn-auto-preview-confirm" class="btn btn-primary">✅ 確定代入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Rule - Weekday & Holiday Headcount (平日與假日最低人力 + 各班別 3 欄方塊)
+       ========================================================================== -->
+  <div id="modal-rule-headcount" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rule-headcount-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-rule-headcount-title">👥 平日與假日最低人力設定</h3>
+        <button class="btn btn-icon-only modal-close-btn" data-close="modal-rule-headcount">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.85rem;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.55rem;">
+          <div class="auto-hc-total-box">
+            <label for="auto-rule-weekday-headcount">平日總最低</label>
+            <div style="display:flex;align-items:center;gap:0.25rem;">
+              <input type="number" id="auto-rule-weekday-headcount" class="form-control" value="3" min="0" max="50">
+              <span>人</span>
+            </div>
+          </div>
+          <div class="auto-hc-total-box">
+            <label for="auto-rule-holiday-headcount">假日總最低</label>
+            <div style="display:flex;align-items:center;gap:0.25rem;">
+              <input type="number" id="auto-rule-holiday-headcount" class="form-control" value="2" min="0" max="50">
+              <span>人</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:0.82rem;font-weight:700;color:var(--text-primary);margin-bottom:0.45rem;">
+            📌 各班別平日與假日最低出勤人數
+          </div>
+          <div id="auto-shifts-headcount-container" class="auto-shifts-3col-grid">
+            <!-- Dynamically populated from state.shifts in JS -->
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary modal-close-btn" data-close="modal-rule-headcount">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Rule - Fairness Groups (班別平均分配組別設定)
+       ========================================================================== -->
+  <div id="modal-rule-fairness" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rule-fairness-title">
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <h3 id="modal-rule-fairness-title">⚖️ 班別平均分配組別設定</h3>
+        <button class="btn btn-icon-only modal-close-btn" data-close="modal-rule-fairness">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.85rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+          <span style="font-size:0.82rem;color:var(--text-secondary);">自動排班將優先依各組別設定之班別與目標班數進行分配</span>
+          <button type="button" id="btn-toggle-fairness-form" class="btn btn-primary" style="font-size:0.8rem;padding:0.35rem 0.75rem;flex-shrink:0;">＋ 新增組別</button>
+        </div>
+
+        <div id="fairness-group-form-panel" class="card-embedded" style="display:none;padding:0.85rem;">
+          <input type="hidden" id="fairness-group-edit-id" value="">
+          <div class="form-group" style="margin-bottom:0.65rem;">
+            <label for="fairness-group-name" style="font-size:0.8rem;font-weight:700;">組別名稱 *</label>
+            <input type="text" id="fairness-group-name" class="form-control" placeholder="例：正職早晚輪班組、假日班組">
+          </div>
+
+          <div style="margin-bottom:0.65rem;">
+            <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);margin-bottom:0.35rem;">選擇適用班別與目標班數（班數留空＝組內平均分配）</div>
+            <div id="fairness-group-shifts-container" class="fairness-shifts-grid"></div>
+          </div>
+
+          <div style="margin-bottom:0.75rem;">
+            <div style="font-size:0.8rem;font-weight:700;color:var(--text-primary);margin-bottom:0.35rem;">選擇適用人員</div>
+            <div id="fairness-group-staff-container" class="checkbox-grid"></div>
+          </div>
+
+          <button type="button" id="btn-save-fairness-group" class="btn btn-primary" style="width:100%;">💾 儲存組別</button>
+        </div>
+
+        <div id="fairness-groups-list" style="display:flex;flex-direction:column;gap:0.55rem;">
+          <!-- Rendered via JS -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-rule-fairness">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Rule - Anti-Pair (人員互斥規則)
+       ========================================================================== -->
+  <div id="modal-rule-antipair" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rule-antipair-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-rule-antipair-title">🚫 人員互斥規則</h3>
+        <button class="btn btn-icon-only modal-close-btn" data-close="modal-rule-antipair">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+          <select id="select-antipair-a" class="form-control" style="flex:1;min-width:110px;"></select>
+          <span style="font-size:0.8rem;color:var(--text-muted);font-weight:700;">與</span>
+          <select id="select-antipair-b" class="form-control" style="flex:1;min-width:110px;"></select>
+          <button id="btn-add-antipair" class="btn btn-primary" style="font-size:0.8rem;">＋ 加入互斥</button>
+        </div>
+        <div id="antipair-list-container" style="display:flex;flex-direction:column;gap:0.35rem;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-rule-antipair">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Rule - Role Shift Restrictions (職稱班別限制)
+       ========================================================================== -->
+  <div id="modal-rule-role-restrict" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rule-role-restrict-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-rule-role-restrict-title">🔒 職稱班別限制</h3>
+        <button class="btn btn-icon-only modal-close-btn" data-close="modal-rule-role-restrict">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+          <select id="select-role-restrict-role" class="form-control" style="flex:1;min-width:110px;"></select>
+          <span style="font-size:0.8rem;color:var(--accent-danger);font-weight:700;">不能上</span>
+          <select id="select-role-restrict-shift" class="form-control" style="flex:1;min-width:110px;"></select>
+          <button id="btn-add-role-restrict" class="btn btn-primary" style="font-size:0.8rem;">＋ 加入限制</button>
+        </div>
+        <div id="role-restrict-list-container" style="display:flex;flex-direction:column;gap:0.35rem;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-rule-role-restrict">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================================================
+       Modal: Rule - Custom Date Shift Requirements (指定時間人力)
+       ========================================================================== -->
+  <div id="modal-rule-custom-req" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-rule-custom-req-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-rule-custom-req-title">📅 指定時間人力</h3>
+        <button class="btn btn-icon-only modal-close-btn" data-close="modal-rule-custom-req">&times;</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <p style="font-size:0.76rem;color:var(--text-muted);margin:0;">
+          自動排班時，將優先依照指定日期的班別人數進行排班。
+        </p>
+        <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+          <input type="date" id="input-custom-req-date" class="form-control" style="width:140px;font-size:0.8rem;">
+          <select id="select-custom-req-shift" class="form-control" style="flex:1;min-width:100px;font-size:0.8rem;"></select>
+          <div style="display:flex;align-items:center;gap:4px;">
+            <input type="number" id="input-custom-req-count" class="form-control" value="2" min="0" max="50" style="width:60px;font-size:0.8rem;">
+            <span style="font-size:0.8rem;color:var(--text-secondary);">人</span>
+          </div>
+          <button id="btn-add-custom-req" class="btn btn-primary" style="font-size:0.8rem;">＋ 加入</button>
+        </div>
+        <div id="custom-req-list-container" style="display:flex;flex-direction:column;gap:0.35rem;"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary modal-close-btn" data-close="modal-rule-custom-req">完成</button>
       </div>
     </div>
   </div>
